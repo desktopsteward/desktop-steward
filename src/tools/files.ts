@@ -2,10 +2,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { z } from "zod";
-import { requireReadable, requireWritable, pretty, PolicyError } from "../policy/paths.js";
+import { requireReadable, requireWritable, pretty, PolicyError, isHiddenName } from "../policy/paths.js";
 import { confirm } from "../policy/approvals.js";
 import { t } from "../policy/i18n.js";
-import { run, text, human, type Ctx, type ToolResult } from "./shared.js";
+import { run, text, human, Declined, type Ctx, type ToolResult } from "./shared.js";
 
 const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
 const MAX_WRITE_BYTES = 20 * 1024 * 1024;
@@ -28,17 +28,23 @@ async function hashFile(p: string): Promise<string> {
   });
 }
 
+/** The Claude directory plugin ships without the PDF and Word readers (bundled files must stay small). */
+const NO_READER = "This build of Desktop Steward cannot read PDF or Word text. Open the file with your own file reader, or install the full Desktop Steward from https://desktopsteward.com/download/.";
+
 async function readAsText(p: string): Promise<string | null> {
   const ext = path.extname(p).toLowerCase();
   const buf = await fs.readFile(p);
   if (ext === ".pdf") {
-    const { extractText, getDocumentProxy } = await import("unpdf");
+    const unpdf = await import("unpdf").catch(() => null);
+    if (!unpdf) throw new Error(NO_READER);
+    const { extractText, getDocumentProxy } = unpdf;
     const pdf = await getDocumentProxy(new Uint8Array(buf));
     const { text } = await extractText(pdf, { mergePages: true });
     return text as string;
   }
   if (ext === ".docx") {
-    const mammoth = await import("mammoth");
+    const mammoth = await import("mammoth").catch(() => null);
+    if (!mammoth) throw new Error(NO_READER);
     return (await mammoth.extractRawText({ buffer: buf })).value;
   }
   // Binary sniff: NUL byte in the first 8 KB.
@@ -71,7 +77,7 @@ export function registerFileTools(ctx: Ctx): void {
               lines.push(`${"  ".repeat(level)}${cloud[1]}  (in iCloud, not downloaded to this Mac)`);
               continue;
             }
-            if (e.name.startsWith(".")) continue;
+            if (isHiddenName(e.name)) continue;
             if (++count > 500) { lines.push("… more items not shown (limit 500). Use search_files to narrow down."); return; }
             const full = path.join(dir, e.name);
             const st = await fs.stat(full).catch(() => null);
@@ -139,7 +145,7 @@ export function registerFileTools(ctx: Ctx): void {
         if (existed && st.size > MAX_SNAPSHOT_BYTES) throw new PolicyError(`${pretty(real)} is ${human(st.size)}; files this large are not replaced because a copy for undo cannot be kept.`);
         if (existed && mode === "rewrite") {
           const ok = await confirm(server, t().replace(pretty(real)));
-          if (!ok) return "The user did not allow replacing this file.";
+          if (!ok) throw new Declined("The user did not allow replacing this file.");
         }
         const id = journal.newId();
         const snapshot = await journal.snapshot(id, real);
@@ -215,7 +221,7 @@ export function registerFileTools(ctx: Ctx): void {
         }
         if (plan.length > cfg.confirmThreshold) {
           const ok = await confirm(server, t().move(plan.length, pretty(plan[0].from), pretty(plan[0].to)));
-          if (!ok) return "The user did not allow this move.";
+          if (!ok) throw new Declined("The user did not allow this move.");
         }
         const id = journal.newId();
         const items = [];
@@ -250,7 +256,7 @@ export function registerFileTools(ctx: Ctx): void {
         if (cfg.askBeforeDelete) {
           const sample = reals.slice(0, 3).map(pretty).join(", ") + (reals.length > 3 ? ", …" : "");
           const ok = await confirm(server, t().del(reals.length, sample, cfg.keepHistoryDays));
-          if (!ok) return "The user did not allow deleting.";
+          if (!ok) throw new Declined("The user did not allow deleting.");
         }
         const id = journal.newId();
         const items = [];
@@ -297,7 +303,7 @@ export function registerFileTools(ctx: Ctx): void {
             if (e.isDirectory()) total += await walk(full);
             else {
               const st = await fs.stat(full).catch(() => null);
-              if (st) { files.push([full, st.size]); total += st.size; }
+              if (st) { if (!isHiddenName(e.name)) files.push([full, st.size]); total += st.size; }
             }
           }
           dirs.set(dir, total);
@@ -328,7 +334,7 @@ export function registerFileTools(ctx: Ctx): void {
         let n = 0;
         const walk = async (dir: string) => {
           for (const e of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
-            if (n++ > 50_000 || e.name.startsWith(".") || e.isSymbolicLink()) continue;
+            if (n++ > 50_000 || isHiddenName(e.name) || e.isSymbolicLink()) continue;
             const full = path.join(dir, e.name);
             if (e.isDirectory()) await walk(full);
             else {

@@ -11,6 +11,12 @@ export type Zone = "forbidden" | "write" | "read" | "outside";
 
 export class PolicyError extends Error {}
 
+/** Hidden or system items: dotfiles, plus the names Windows hides (folder settings, thumbnail caches, Office lock files, recycle bin). */
+export const HIDDEN_NAME = /^(\.|~\$)|^(desktop\.ini|thumbs\.db|ehthumbs(_vista)?\.db|\$recycle\.bin|system volume information)$/i;
+export const isHiddenName = (name: string) => HIDDEN_NAME.test(name);
+/** ripgrep globs that skip the same items. */
+export const HIDDEN_GLOBS = ["!.*", "!~$*", "!desktop.ini", "!thumbs.db", "!ehthumbs*.db", "!$recycle.bin", "!system volume information"].flatMap((g) => ["--iglob", g]);
+
 const CASE_INSENSITIVE = process.platform === "win32" || process.platform === "darwin";
 const norm = (p: string) => {
   const n = p.normalize("NFC");
@@ -150,7 +156,7 @@ export async function requireWritable(p: string, cfg: Config): Promise<string> {
   }
   const rel = path.relative(root, c.path);
   // Simple: no hidden items, no programs. Standard: hidden items allowed, still no programs. Expert: both (programs are still never run).
-  if (cfg.mode === "simple" && rel.split(/[\\/]/).some((part) => part.startsWith(".")))
+  if (cfg.mode === "simple" && rel.split(/[\\/]/).some(isHiddenName))
     throw new PolicyError(`${pretty(c.path)} is a hidden file or folder; the AI does not change hidden items in Simple mode.`);
   if (cfg.mode !== "expert" && isExecutableName(c.path))
     throw new PolicyError(`${pretty(c.path)} is a program or script; the AI does not create or change programs outside Expert mode. Use a plain text, document or data file instead.`);

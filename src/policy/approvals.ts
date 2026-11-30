@@ -52,8 +52,10 @@ function nativeDialog(question: string): Promise<boolean | null> {
     return new Promise((resolve) => execFile("osascript", ["-e", script], { timeout: 120_000 }, (err, out) => resolve(err ? false : out.includes(`button returned:${s.allow}`))));
   }
   if (process.platform === "win32") {
-    const ps = `Add-Type -AssemblyName PresentationFramework; $r=[System.Windows.MessageBox]::Show("${q}","${t().title}",[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Warning,[System.Windows.MessageBoxResult]::No); if($r -eq "Yes"){"ALLOW"}else{"DENY"}`;
-    return new Promise((resolve) => execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeout: 120_000 }, (err, out) => resolve(err ? false : /ALLOW/.test(out))));
+    // The text goes in through environment variables, never into the script, so Windows paths keep their backslashes.
+    const ps = `Add-Type -AssemblyName PresentationFramework; $r=[System.Windows.MessageBox]::Show($env:DS_Q,$env:DS_T,[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Warning,[System.Windows.MessageBoxResult]::No); if($r -eq "Yes"){"ALLOW"}else{"DENY"}`;
+    const env = { ...process.env, DS_Q: question.replace(/[\r\n]+/g, " ").slice(0, 400), DS_T: t().title };
+    return new Promise((resolve) => execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeout: 120_000, env }, (err, out) => resolve(err ? false : /ALLOW/.test(out))));
   }
   return Promise.resolve(null);
 }

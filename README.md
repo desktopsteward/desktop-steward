@@ -20,20 +20,15 @@ Download the `.mcpb` for your platform from the website or the Releases page and
 
 ## Tools
 
-`list_folder`, `read_file` (text, PDF, DOCX, images), `write_file`, `edit_file`, `create_folder`, `move_files`, `delete_files`, `search_files`, `file_info`, `disk_usage`, `find_duplicates`, `undo`, `history`, `show_rules`.
+`list_folder`, `read_file` (text and images; PDF and DOCX in the full app), `write_file`, `edit_file`, `create_folder`, `move_files`, `delete_files`, `search_files`, `file_info`, `disk_usage`, `find_duplicates`, `undo`, `history`, `show_rules`.
 
 ## Public core and the official bundle
 
 This repository is the core of Desktop Steward: the file tools, the folder rules, the confirmation step and undo. Everything that touches your files is here and can be audited. The official bundle from desktopsteward.com is built from this core plus extras that are not in this repository: a local panel with Undo buttons, images-to-PDF, zip/unzip, opening files, remote access from the phone (Pro). The extras use the same rules, confirmations and undo as the core.
 
-## Build from source
+## What is in this repository
 
-```
-npm install
-npm test            # builds and runs the test suite
-```
-
-Node.js 22 or newer. The .mcpb bundles are built from the private repo and published on desktopsteward.com.
+`dist/` is the plugin as Claude Code and Cowork run it: one self-contained bundle (no install step, nothing downloaded), built from `src/` with esbuild. `src/` is the readable source of the same code. This plugin build has no PDF/Word text reader and no ripgrep binary: search uses plain Node, and the full app from desktopsteward.com reads PDF and Word files.
 
 ## Configuration
 

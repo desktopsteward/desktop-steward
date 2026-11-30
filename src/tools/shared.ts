@@ -11,6 +11,9 @@ export type ToolResult = { content: Array<{ type: "text"; text: string } | { typ
 
 export const text = (t: string): ToolResult => ({ content: [{ type: "text", text: t }] });
 
+/** The user said No in a confirmation window: not an error for the AI, but the panel must not show it as done. */
+export class Declined extends Error {}
+
 /** Runs a tool body, turns policy/approval errors into friendly messages and logs the outcome. */
 export async function run(tool: string, summary: string, body: () => Promise<ToolResult | string>): Promise<ToolResult> {
   try {
@@ -19,6 +22,10 @@ export async function run(tool: string, summary: string, body: () => Promise<Too
     await logActivity({ tool, text: summary, ok: true });
     return res;
   } catch (e: any) {
+    if (e instanceof Declined) {
+      await logActivity({ tool, text: `${summary} — declined by the user`, ok: false });
+      return text(e.message);
+    }
     const msg = e instanceof PolicyError || e instanceof ApprovalRequired ? e.message : `Could not ${summary}: ${e?.message ?? e}`;
     await logActivity({ tool, text: `${summary} — ${msg}`, ok: false });
     return { content: [{ type: "text", text: msg }], isError: true };

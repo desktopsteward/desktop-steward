@@ -73,7 +73,13 @@ export async function loadConfig(): Promise<Config> {
   } catch {
     /* first run */
   }
-  const env = process.env;
+  // Only the four settings the extension passes; nothing else from the environment is read.
+  const env = {
+    DESKTOP_STEWARD_MODE: process.env.DESKTOP_STEWARD_MODE,
+    DESKTOP_STEWARD_READ_FOLDERS: process.env.DESKTOP_STEWARD_READ_FOLDERS,
+    DESKTOP_STEWARD_WRITE_FOLDERS: process.env.DESKTOP_STEWARD_WRITE_FOLDERS,
+    DESKTOP_STEWARD_ASK_BEFORE_DELETE: process.env.DESKTOP_STEWARD_ASK_BEFORE_DELETE,
+  };
   const cfg: Config = {
     ...DEFAULTS,
     ...fileCfg,
