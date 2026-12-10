@@ -93,7 +93,10 @@ export function rejectOddPaths(p: string): void {
 /** Absolute, `~`-expanded path with symlinks (and Windows short names) resolved as far as the path exists. */
 export async function realize(p: string): Promise<string> {
   rejectOddPaths(p);
-  let abs = path.resolve(expandHome(p));
+  // A bare relative path ("Documents/notes.txt") means the user's home, not the app's working directory.
+  const expanded = expandHome(p);
+  // (through expandHome again, so "Desktop/x" also follows a Desktop moved into OneDrive)
+  let abs = path.resolve(path.isAbsolute(expanded) ? expanded : expandHome(`~/${expanded}`));
   let suffix: string[] = [];
   for (;;) {
     try {
@@ -164,4 +167,34 @@ export async function requireWritable(p: string, cfg: Config): Promise<string> {
   if (st?.isSymbolicLink()) throw new PolicyError(`${pretty(c.path)} is a link to another place and is left alone.`);
   if (st?.isFile() && st.nlink > 1) throw new PolicyError(`${pretty(c.path)} is shared with another location (hard link) and is left alone.`);
   return c.path;
+}
+
+/**
+ * Error for a path that does not exist, with similar names from the nearest existing folder when that folder
+ * is one the AI may read (never lists names from outside the opened folders).
+ */
+export async function missing(real: string, cfg: Config): Promise<PolicyError> {
+  let dir = path.dirname(real);
+  while (!(await fs.stat(dir).then((s) => s.isDirectory(), () => false))) {
+    const up = path.dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  let hint = "";
+  const zone = (await classify(dir, cfg)).zone;
+  if (zone === "read" || zone === "write") {
+    const want = path.relative(dir, real).split(/[\\/]/)[0].normalize("NFC").toLowerCase();
+    const stem = want.replace(/\.[^.]+$/, "");
+    const names = (await fs.readdir(dir).catch(() => [] as string[])).filter((n) => !isHiddenName(n));
+    const score = (n: string) => {
+      const l = n.normalize("NFC").toLowerCase();
+      if (l === want) return 0;
+      if (l.replace(/\.[^.]+$/, "") === stem) return 1;
+      if (stem.length >= 3 && (l.includes(stem) || stem.includes(l.replace(/\.[^.]+$/, "")))) return 2;
+      return 9;
+    };
+    const close = names.map((n) => [score(n), n] as const).filter(([s]) => s < 9).sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1])).slice(0, 5).map(([, n]) => n);
+    hint = close.length ? ` Similar names in ${pretty(dir)}: ${close.join(", ")}.` : ` ${pretty(dir)} exists; use list_folder on it or search_files to find the right name.`;
+  } else hint = " Use search_files or list_folder on one of the opened folders to find it.";
+  return new PolicyError(`${pretty(real)} does not exist.${hint}`);
 }

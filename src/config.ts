@@ -2,6 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { watchFile } from "node:fs";
+import { execFileSync } from "node:child_process";
 
 export const HOME = os.homedir();
 export const APP_DIR = process.env.DESKTOP_STEWARD_HOME ?? path.join(HOME, ".desktop-steward");
@@ -38,10 +39,44 @@ export const DEFAULTS: Config = {
   maxFilesPerOperation: 200,
 };
 
+let known: Array<[string, string]> | null = null;
+/**
+ * Windows moves Desktop, Documents and Pictures into OneDrive (Known Folder Move) or elsewhere; Explorer then
+ * shows %USERPROFILE%\\OneDrive\\Desktop as "Desktop". Read the real places from the shell-folder registry key
+ * once, so "~/Desktop" means the folder the user actually sees.
+ */
+function knownFolders(): Array<[string, string]> {
+  if (known) return known;
+  known = [];
+  if (process.platform !== "win32" || process.env.DESKTOP_STEWARD_NO_KNOWN_FOLDERS) return known;
+  try {
+    const out = execFileSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders"], { timeout: 3000, windowsHide: true }).toString();
+    const names: Record<string, string> = { Desktop: "Desktop", Personal: "Documents", "My Pictures": "Pictures", "{374DE290-123F-4565-9164-39C4925E467B}": "Downloads" };
+    for (const line of out.split(/\r?\n/)) {
+      const m = /^\s+(.+?)\s+REG_(?:EXPAND_)?SZ\s+(.+?)\s*$/.exec(line);
+      if (!m || !names[m[1]]) continue;
+      const vars: Record<string, string | undefined> = { USERPROFILE: process.env.USERPROFILE, ONEDRIVE: process.env.OneDrive, ONEDRIVECONSUMER: process.env.OneDriveConsumer, ONEDRIVECOMMERCIAL: process.env.OneDriveCommercial, SYSTEMDRIVE: process.env.SystemDrive, HOMEDRIVE: process.env.HOMEDRIVE, HOMEPATH: process.env.HOMEPATH };
+      const real = m[2].replace(/%([^%]+)%/g, (x, v: string) => vars[v.toUpperCase()] ?? x);
+      if (!/%/.test(real) && path.isAbsolute(real) && path.resolve(real).toLowerCase() !== path.join(HOME, names[m[1]]).toLowerCase()) known.push([names[m[1]], path.resolve(real)]);
+    }
+  } catch { /* keep the plain home folders */ }
+  return known;
+}
+
+function mapKnown(abs: string): string {
+  for (const [name, real] of knownFolders()) {
+    const plain = path.join(HOME, name);
+    const l = abs.toLowerCase(), pl = plain.toLowerCase();
+    if (l === pl || l.startsWith(pl + path.sep) || l.startsWith(pl + "/")) return real + abs.slice(plain.length);
+  }
+  return abs;
+}
+
 export function expandHome(p: string): string {
   if (p === "~") return HOME;
-  if (p.startsWith("~/") || p.startsWith("~\\")) return path.join(HOME, p.slice(2));
-  return p.replace(/\$\{HOME\}|\$HOME|%USERPROFILE%/g, HOME);
+  if (p.startsWith("~/") || p.startsWith("~\\")) return mapKnown(path.join(HOME, p.slice(2)));
+  const e = p.replace(/\$\{HOME\}|\$HOME|%USERPROFILE%/g, HOME);
+  return process.platform === "win32" && path.isAbsolute(e) ? mapKnown(path.normalize(e)) : e;
 }
 
 /** Folder lists arrive from the extension settings as a JSON array or joined by ; : , or newlines; an unexpanded "${...}" means unset. */

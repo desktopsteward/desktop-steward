@@ -1,5 +1,7 @@
 # Desktop Steward
 
+[![desktopsteward/desktop-steward MCP server](https://glama.ai/mcp/servers/desktopsteward/desktop-steward/badges/score.svg)](https://glama.ai/mcp/servers/desktopsteward/desktop-steward)
+
 Safe hands for Claude on your computer. A free extension for Claude Desktop that lets Claude tidy, find and organize your files with plain folder rules, a confirmation window before anything risky, and undo for every change.
 
 Website and download: https://desktopsteward.com

@@ -14,6 +14,18 @@ export const text = (t: string): ToolResult => ({ content: [{ type: "text", text
 /** The user said No in a confirmation window: not an error for the AI, but the panel must not show it as done. */
 export class Declined extends Error {}
 
+let explainMissing: ((p: string) => Promise<Error>) | null = null;
+/** Turns a raw "ENOENT …" into "X does not exist. Similar names: …" (set once the config is known). */
+export function setMissingExplainer(fn: (p: string) => Promise<Error>): void { explainMissing = fn; }
+
+let scanReader: ((p: string) => Promise<string | null>) | null = null;
+/** Reads the text of a scanned PDF with OCR (set by the private extras; null in builds without it). */
+export function setScanReader(fn: (p: string) => Promise<string | null>): void { scanReader = fn; }
+export const readScan = (p: string): Promise<string | null> => (scanReader ? scanReader(p) : Promise.resolve(null));
+
+/** Readers for formats the core does not know (e.g. .xlsx), keyed by extension; set by the private extras. */
+export const extraReaders = new Map<string, (p: string) => Promise<string>>();
+
 /** Runs a tool body, turns policy/approval errors into friendly messages and logs the outcome. */
 export async function run(tool: string, summary: string, body: () => Promise<ToolResult | string>): Promise<ToolResult> {
   try {
@@ -26,6 +38,7 @@ export async function run(tool: string, summary: string, body: () => Promise<Too
       await logActivity({ tool, text: `${summary} — declined by the user`, ok: false });
       return text(e.message);
     }
+    if (e?.code === "ENOENT" && typeof e.path === "string" && explainMissing) e = await explainMissing(e.path).catch(() => e);
     const msg = e instanceof PolicyError || e instanceof ApprovalRequired ? e.message : `Could not ${summary}: ${e?.message ?? e}`;
     await logActivity({ tool, text: `${summary} — ${msg}`, ok: false });
     return { content: [{ type: "text", text: msg }], isError: true };
@@ -39,3 +52,6 @@ export function human(bytes: number): string {
   while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
   return `${n < 10 && i > 0 ? n.toFixed(1) : Math.round(n)} ${u[i]}`;
 }
+
+/** The registered read_file tool, so the full build can describe the extra formats it reads. */
+export const readFileTool: { handle?: { update: (u: { description?: string }) => void } } = {};

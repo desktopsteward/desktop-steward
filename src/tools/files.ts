@@ -2,14 +2,20 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { z } from "zod";
-import { requireReadable, requireWritable, pretty, PolicyError, isHiddenName } from "../policy/paths.js";
+import { requireReadable, requireWritable, pretty, PolicyError, isHiddenName, missing } from "../policy/paths.js";
 import { confirm } from "../policy/approvals.js";
 import { t } from "../policy/i18n.js";
-import { run, text, human, Declined, type Ctx, type ToolResult } from "./shared.js";
+import { run, text, human, Declined, setMissingExplainer, readScan, extraReaders, readFileTool, type Ctx, type ToolResult } from "./shared.js";
 
 const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
 const MAX_WRITE_BYTES = 20 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES = 200 * 1024 * 1024;
+/** One read_file page stays well under the 512 KB remote message limit. */
+const MAX_PAGE_CHARS = 100_000;
+const MAX_LINE_CHARS = 2_000;
+/** write_file writes plain text; these would come out as broken files. */
+const BINARY_DOC = /\.(docx?|xlsx?|pptx?|pdf|odt|ods|odp|pages|numbers|key|zip|rar|7z|png|jpe?g|gif|webp|heic|tiff?|mp3|mp4|mov)$/i;
+const sameCase = process.platform === "linux" ? (a: string) => a : (a: string) => a.normalize("NFC").toLowerCase();
 
 /** The folders the user opened for changes must never be moved or deleted as a whole. */
 async function refuseRoot(real: string, cfg: Ctx["cfg"]): Promise<void> {
@@ -54,6 +60,7 @@ async function readAsText(p: string): Promise<string | null> {
 
 export function registerFileTools(ctx: Ctx): void {
   const { server, cfg, journal } = ctx;
+  setMissingExplainer((p) => missing(p, cfg));
 
   server.registerTool(
     "list_folder",
@@ -68,7 +75,9 @@ export function registerFileTools(ctx: Ctx): void {
         const lines: string[] = [];
         let count = 0;
         const walk = async (dir: string, level: number) => {
-          const ents = await fs.readdir(dir, { withFileTypes: true });
+          let ents;
+          try { ents = await fs.readdir(dir, { withFileTypes: true }); }
+          catch (e: any) { if (level === 0) throw e; lines.push(`${"  ".repeat(level)}(no access)`); return; }
           ents.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
           for (const e of ents) {
             const cloud = /^\.(.+)\.icloud$/.exec(e.name);
@@ -96,7 +105,7 @@ export function registerFileTools(ctx: Ctx): void {
       }),
   );
 
-  server.registerTool(
+  readFileTool.handle = server.registerTool(
     "read_file",
     { annotations: { readOnlyHint: true, openWorldHint: false },
       title: "Read a file",
@@ -119,12 +128,26 @@ export function registerFileTools(ctx: Ctx): void {
           return { content: [{ type: "image", data, mimeType: IMAGE_TYPES[ext] }] } as ToolResult;
         }
         if (st.size > 50 * 1024 * 1024) return `${pretty(real)} is ${human(st.size)}, too large to read here.`;
-        const content = await readAsText(real);
+        const extra = extraReaders.get(ext);
+        let content = extra ? await extra(real) : await readAsText(real);
+        // A scan has no text layer: read its pages with the system's text recognition where available.
+        if (content !== null && !content.trim() && ext === ".pdf") content = (await readScan(real)) ?? content;
         if (content === null) return `${pretty(real)} is a binary file (${human(st.size)}), nothing to read as text.`;
+        if (!content.trim() && ext === ".pdf") return `${pretty(real)} has no text layer (probably a scan or photos of pages), so there is no text to read. The user can open it to look at it.`;
         const all = content.split(/\r?\n/);
-        const page = all.slice(offset, offset + limit);
-        const more = offset + limit < all.length ? `\n… ${all.length - offset - limit} more lines. Call again with offset ${offset + limit}.` : "";
-        return `${pretty(real)} (lines ${offset + 1}–${offset + page.length} of ${all.length})\n${page.join("\n")}${more}`;
+        if (offset >= all.length && all.length) throw new PolicyError(`${pretty(real)} has only ${all.length} lines; offset ${offset} is past the end.`);
+        // Page by lines, but also keep each page small enough for remote chats: cap very long lines and the page size.
+        const page: string[] = [];
+        let chars = 0;
+        for (let i = offset; i < Math.min(all.length, offset + limit); i++) {
+          let line = all[i];
+          if (line.length > MAX_LINE_CHARS) line = `${line.slice(0, MAX_LINE_CHARS)} … (${line.length - MAX_LINE_CHARS} more characters on this line)`;
+          if (page.length && chars + line.length > MAX_PAGE_CHARS) break;
+          page.push(line); chars += line.length + 1;
+        }
+        const next = offset + page.length;
+        const more = next < all.length ? `\n… ${all.length - next} more lines. Call again with offset ${next}.` : "";
+        return `${pretty(real)} (lines ${offset + 1}–${next} of ${all.length})\n${page.join("\n")}${more}`;
       }),
   );
 
@@ -138,6 +161,7 @@ export function registerFileTools(ctx: Ctx): void {
     async ({ path: p, content, mode }) =>
       run("write_file", `write ${p}`, async () => {
         if (Buffer.byteLength(content) > MAX_WRITE_BYTES) throw new PolicyError(`That is more than ${human(MAX_WRITE_BYTES)} of text; write it in smaller parts with mode "append".`);
+        if (BINARY_DOC.test(p)) throw new PolicyError(`write_file writes plain text, so ${path.basename(p)} would be a broken file. Write .txt, .md, .csv or .html instead; to get a PDF, write one of those and turn it into a PDF with make_pdf.`);
         const real = await requireWritable(p, cfg);
         const st = await fs.stat(real).catch(() => null);
         if (st && !st.isFile()) throw new PolicyError(`${pretty(real)} is a folder.`);
@@ -172,9 +196,17 @@ export function registerFileTools(ctx: Ctx): void {
         const st = await fs.stat(real);
         if (!st.isFile()) throw new PolicyError(`${pretty(real)} is not a file.`);
         if (st.size > MAX_WRITE_BYTES) throw new PolicyError(`${pretty(real)} is ${human(st.size)}; files over ${human(MAX_WRITE_BYTES)} are not edited in place.`);
+        if (!find) throw new PolicyError("The text to find is empty. Give the exact text to replace.");
         const before = await fs.readFile(real, "utf8");
+        // read_file shows Windows line endings as plain new lines; match and keep the file's own endings.
+        if (before.includes("\r\n") && find.includes("\n") && !find.includes("\r\n")) {
+          find = find.replace(/\n/g, "\r\n");
+          replace = replace.replace(/\r?\n/g, "\r\n");
+        }
         const count = before.split(find).length - 1;
-        if (count !== expected_count) return `Found the text ${count} time(s), expected ${expected_count}. Nothing changed. Make the text to find more specific.`;
+        if (count !== expected_count) throw new PolicyError(count === 0
+          ? `The text to find is not in ${pretty(real)}. Nothing changed. Read the file again and copy the text exactly (spaces and line breaks too).`
+          : `Found the text ${count} time(s), expected ${expected_count}. Nothing changed. Make the text to find more specific, or set expected_count to ${count}.`);
         const id = journal.newId();
         const snapshot = await journal.snapshot(id, real);
         await fs.writeFile(real, before.split(find).join(replace));
@@ -208,29 +240,63 @@ export function registerFileTools(ctx: Ctx): void {
     },
     async ({ moves }) =>
       run("move_files", `move ${moves.length} item(s)`, async () => {
-        const plan: Array<{ from: string; to: string }> = [];
+        const plan: Array<{ from: string; to: string; caseOnly: boolean }> = [];
         const { isInside } = await import("../policy/paths.js");
+        const seenFrom = new Map<string, string>();
+        const seenTo = new Map<string, string>();
         for (const m of moves) {
           const from = await requireWritable(m.from, cfg);
-          const to = await requireWritable(m.to, cfg);
           await refuseRoot(from, cfg);
-          if (!(await fs.lstat(from).catch(() => null))) throw new PolicyError(`${pretty(from)} does not exist.`);
-          if (await fs.lstat(to).then(() => true, () => false)) throw new PolicyError(`${pretty(to)} already exists; moves never overwrite. Pick another name.`);
-          if (isInside(from, to)) throw new PolicyError(`Cannot move ${pretty(from)} into itself.`);
-          plan.push({ from, to });
+          const fst = await fs.lstat(from).catch(() => null);
+          if (!fst) throw await missing(from, cfg);
+          let to = await requireWritable(m.to, cfg);
+          let tst = await fs.lstat(to).catch(() => null);
+          // Same file under another letter case (report.txt → Report.txt) is a rename, not a clash.
+          // (realpath returns the name as stored, so the requested spelling comes from the request itself.)
+          const wanted = path.basename(m.to.replace(/[\\/]+$/, ""));
+          let caseOnly = false;
+          if (tst && tst.ino === fst.ino && tst.dev === fst.dev && wanted !== path.basename(from) && sameCase(wanted) === sameCase(path.basename(from))) {
+            caseOnly = true;
+            to = path.join(path.dirname(from), wanted);
+          }
+          if (tst && !caseOnly && tst.isDirectory() && !fst.isDirectory()) {
+            // "Move a.pdf to ~/Documents/Invoices" means into that folder, like mv.
+            to = await requireWritable(path.join(to, path.basename(from)), cfg);
+            tst = await fs.lstat(to).catch(() => null);
+          }
+          if (tst && !caseOnly) throw new PolicyError(`${pretty(to)} already exists; moves never overwrite. Pick another name.`);
+          if (!caseOnly && isInside(from, to)) throw new PolicyError(`Cannot move ${pretty(from)} into itself.`);
+          const kf = sameCase(from), kt = sameCase(to);
+          if (seenFrom.has(kf)) throw new PolicyError(`${pretty(from)} is listed twice. Move each item once.`);
+          if (seenTo.has(kt)) throw new PolicyError(`${pretty(seenTo.get(kt)!)} and ${pretty(from)} would both become ${pretty(to)}; one would overwrite the other. Give them different names.`);
+          seenFrom.set(kf, from); seenTo.set(kt, from);
+          plan.push({ from, to, caseOnly });
+        }
+        for (const m of plan) {
+          if (seenFrom.has(sameCase(m.to)) && !m.caseOnly) throw new PolicyError(`${pretty(m.to)} is also being moved away in the same request; do it in two steps.`);
         }
         if (plan.length > cfg.confirmThreshold) {
           const ok = await confirm(server, t().move(plan.length, pretty(plan[0].from), pretty(plan[0].to)));
           if (!ok) throw new Declined("The user did not allow this move.");
         }
         const id = journal.newId();
-        const items = [];
+        const items: Array<{ path: string; to: string }> = [];
         const { moveAnywhere } = await import("../journal/journal.js");
-        for (const m of plan) {
-          await moveAnywhere(m.from, m.to);
-          const item = { path: m.from, to: m.to };
-          await journal.stamp(item, m.to);
-          items.push(item);
+        try {
+          for (const m of plan) {
+            if (m.caseOnly) {
+              const tmp = `${m.from}.ds-rename-${process.pid}`;
+              await fs.rename(m.from, tmp);
+              await fs.rename(tmp, m.to);
+            } else await moveAnywhere(m.from, m.to);
+            const item = { path: m.from, to: m.to };
+            await journal.stamp(item, m.to);
+            items.push(item);
+          }
+        } catch (e: any) {
+          // Keep what already moved undoable, then report where it stopped.
+          if (items.length) await journal.record({ id, action: "move", summary: `Moved ${items.length} item(s) (stopped early)`, items });
+          throw new PolicyError(`Moved ${items.length} of ${plan.length} item(s), then ${pretty(plan[items.length].from)} could not be moved: ${e?.message ?? e}.${items.length ? ` The ${items.length} finished move(s) can be undone (undo id ${id}).` : ""}`);
         }
         await journal.record({ id, action: "move", summary: `Moved ${items.length} item(s)`, items });
         return `Moved ${items.length} item(s). Undo id: ${id}`;
@@ -250,7 +316,7 @@ export function registerFileTools(ctx: Ctx): void {
         for (const p of paths) {
           const real = await requireWritable(p, cfg);
           await refuseRoot(real, cfg);
-          if (!(await fs.lstat(real).catch(() => null))) throw new PolicyError(`${pretty(real)} does not exist.`);
+          if (!(await fs.lstat(real).catch(() => null))) throw await missing(real, cfg);
           reals.push(real);
         }
         if (cfg.askBeforeDelete) {
@@ -259,10 +325,15 @@ export function registerFileTools(ctx: Ctx): void {
           if (!ok) throw new Declined("The user did not allow deleting.");
         }
         const id = journal.newId();
-        const items = [];
-        for (const r of reals) {
-          const trash = await journal.toTrash(id, r);
-          items.push({ path: r, trash });
+        const items: Array<{ path: string; trash: any }> = [];
+        try {
+          for (const r of reals) {
+            const trash = await journal.toTrash(id, r);
+            items.push({ path: r, trash });
+          }
+        } catch (e: any) {
+          if (items.length) await journal.record({ id, action: "delete", summary: `Deleted ${items.length} item(s) (stopped early)`, items });
+          throw new PolicyError(`Deleted ${items.length} of ${reals.length} item(s), then ${pretty(reals[items.length])} could not be deleted: ${e?.message ?? e}.${items.length ? ` The ${items.length} deleted item(s) can be brought back (undo id ${id}).` : ""}`);
         }
         await journal.record({ id, action: "delete", summary: `Deleted ${items.length} item(s)`, items });
         return `Deleted ${items.length} item(s). They are kept for ${cfg.keepHistoryDays} days. Undo id: ${id}`;

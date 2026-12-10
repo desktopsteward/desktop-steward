@@ -153,11 +153,19 @@ export class Journal {
           }
           case "move": {
             if (!item.to) break;
-            if (await exists(item.path)) {
+            // A case-only rename (report.txt → Report.txt) finds "itself" at the original place on macOS/Windows.
+            const a = await fs.stat(item.path).catch(() => null);
+            const b = a && (await fs.stat(item.to).catch(() => null));
+            const sameFile = !!a && !!b && a.ino === b.ino && a.dev === b.dev;
+            if (a && !sameFile) {
               lines.push(`Skipped ${item.to}: something already exists at the original place ${item.path}.`);
               break;
             }
-            await moveAnywhere(item.to, item.path);
+            if (sameFile) {
+              const tmp = `${item.to}.ds-undo-${process.pid}`;
+              await fs.rename(item.to, tmp);
+              await fs.rename(tmp, item.path);
+            } else await moveAnywhere(item.to, item.path);
             lines.push(`Moved ${item.to} back to ${item.path}.`);
             break;
           }
