@@ -26,7 +26,13 @@ Download the `.mcpb` for your platform from the website or the Releases page and
 
 ## Public core and the official bundle
 
-This repository is the core of Desktop Steward: the file tools, the folder rules, the confirmation step and undo. Everything that touches your files is here and can be audited. The official bundle from desktopsteward.com is built from this core plus extras that are not in this repository: a local panel with Undo buttons, images-to-PDF, zip/unzip, opening files, remote access from the phone (Pro). The extras use the same rules, confirmations and undo as the core.
+This repository is the core of Desktop Steward: the file tools, the folder rules, the confirmation step and undo. Everything that touches your files is here and can be audited. The official app from desktopsteward.com is built from this core plus extras that are not in this repository. The extras use the same rules, confirmations and undo as the core:
+
+- **Paperwork and PDFs:** fill in PDF forms (`fill_pdf`), sign them (`sign_pdf`), remove personal details for good (`redact_pdf`), split, merge and rotate pages (`pdf_pages`), make PDFs from images, scans or documents (`make_pdf`, `images_to_pdf`, `scans_to_pdf`), convert Word, Excel and PowerPoint files (`convert_document`), shrink files to send them (`make_smaller`).
+- **Money and deadlines:** read bank statements (`analyze_statement`), turn receipts into a spreadsheet (`receipts_to_table`, `make_spreadsheet`), find bills and subscriptions in your email (`find_subscriptions`), find deadlines in letters and contracts (`find_deadlines`).
+- **Email, calendar and scams** (email and calendar stay off until you turn them on in the panel): save email attachments (`save_attachments`), draft replies (`draft_email`), add events and reminders (`calendar`), check a message or link for scams (`check_scam`).
+- **Photos and scans:** read the text in photos, screenshots and scans on the computer (`read_scans`), list a folder with a short look inside each file (`describe_files`), convert iPhone photos and make them ready to send (`prepare_images`).
+- **Around the files:** a local panel with Undo buttons, rename files by what they are and sort them into folders (`tidy_folder`), zip/unzip, open files, connection to ChatGPT, and remote access from the phone (Pro).
 
 ## What is in this repository
 
