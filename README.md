@@ -20,7 +20,7 @@ Read [SECURITY.md](SECURITY.md) for the threat model, including what it does not
 
 Download the `.mcpb` for your platform from the website or the Releases page and double-click it. Claude Desktop installs it like a browser extension. Press Save; the defaults are sensible.
 
-In Claude Code or Cowork: install the app from the website, then add the Desktop Steward plugin (the `plugin/` folder of this repository) and sign in with the 8-digit code shown in the app's panel. The plugin reaches the app on your computer through relay.desktopsteward.com, so the computer has to be on.
+In Claude Code or Cowork: install the app from the website, then add the [Desktop Steward plugin](https://claude.ai/customize/plugins/id/0c4d7f5b-c877-4542-b675-1ccff02eef34%40anthropic-plugin-directory?via=directory) from the Claude plugin directory (its source is the `plugin/` folder of this repository) and sign in with the 8-digit code shown in the app's panel. The plugin reaches the app on your computer through relay.desktopsteward.com, so the computer has to be on.
 
 ## Tools
 
