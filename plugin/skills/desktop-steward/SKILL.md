@@ -1,11 +1,11 @@
 ---
 name: desktop-steward
-description: Work with files and paperwork on the user's computer through Desktop Steward. Use when the user asks to tidy a folder, sort downloads, find duplicate photos, free disk space, find documents by topic, fill in or sign a PDF, combine or split PDF pages, read a bank statement, turn receipts into a spreadsheet, find bills, subscriptions or deadlines, check a message or link for scams, save email attachments, or undo a file change.
+description: Work with files and paperwork on the user's computer through Desktop Steward. Use when the user asks to tidy or sort a folder, find duplicate photos, free disk space, find documents by topic, fill in or sign a PDF, combine or split PDF pages, read a bank statement, turn receipts into a spreadsheet, find bills, subscriptions or deadlines, check a message or link for scams, save email attachments, or undo a file change.
 ---
 
 Desktop Steward connects you to the Desktop Steward app on the user's computer. Work this way:
 
-1. If the tools do not answer because the computer is offline or not connected, tell the user to install the free app from https://desktopsteward.com, keep the computer on, and sign in with the 8-digit code shown in the app's panel.
+1. If the tools do not answer because the computer is offline or not connected, tell the user that Desktop Steward works through its free app on their computer (the plugin's homepage has it): the app has to be running, the computer on, and the sign-in uses the 8-digit code shown in the app's panel.
 2. Start with `show_rules` once per conversation so you know which folders you may read and which you may change.
 3. For any task that moves, renames or deletes files: look first (`list_folder`, `search_files`, `find_duplicates`, `disk_usage`), then describe the plan with counts, then act only after the user agrees.
 4. Prefer moving and renaming over deleting. Moves never overwrite; pick a new name on a clash.
