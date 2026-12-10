@@ -20,6 +20,8 @@ Read [SECURITY.md](SECURITY.md) for the threat model, including what it does not
 
 Download the `.mcpb` for your platform from the website or the Releases page and double-click it. Claude Desktop installs it like a browser extension. Press Save; the defaults are sensible.
 
+In Claude Code or Cowork: install the app from the website, then add the Desktop Steward plugin (the `plugin/` folder of this repository) and sign in with the 8-digit code shown in the app's panel. The plugin reaches the app on your computer through relay.desktopsteward.com, so the computer has to be on.
+
 ## Tools
 
 `list_folder`, `read_file` (text and images; PDF and DOCX in the full app), `write_file`, `edit_file`, `create_folder`, `move_files`, `delete_files`, `search_files`, `file_info`, `disk_usage`, `find_duplicates`, `undo`, `history`, `show_rules`.
@@ -36,7 +38,8 @@ This repository is the core of Desktop Steward: the file tools, the folder rules
 
 ## What is in this repository
 
-`dist/` is the plugin as Claude Code and Cowork run it: one self-contained bundle (no install step, nothing downloaded), built from `src/` with esbuild. `src/` is the readable source of the same code. This plugin build has no PDF/Word text reader and no ripgrep binary: search uses plain Node, and the full app from desktopsteward.com reads PDF and Word files.
+- `plugin/` is the Claude plugin for Claude Code and Cowork. It connects to the Desktop Steward app on your computer through `relay.desktopsteward.com/mcp` (sign-in with the 8-digit code from the app), so it has every tool of the app, PDFs, statements and email included. Install the app from desktopsteward.com first.
+- `src/` is the readable source of the core: the file tools, the folder rules, the confirmation step and undo. `dist/` is a self-contained build of it: `node dist/index.mjs` runs the core alone as a local MCP server with the file tools only (no PDF/Word text reader, search in plain Node).
 
 ## Configuration
 
