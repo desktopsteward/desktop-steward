@@ -10,6 +10,9 @@
   },
   "homepage": "https://desktopsteward.com",
   "privacyPolicyUrl": "https://desktopsteward.com/privacy/",
+  "termsOfServiceUrl": "https://desktopsteward.com/terms/",
+  "documentationUrl": "https://desktopsteward.com/claude/",
+  "supportUrl": "mailto:hello@desktopsteward.com",
   "repository": "https://github.com/desktopsteward/desktop-steward",
   "license": "MIT",
   "keywords": [
