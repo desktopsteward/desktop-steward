@@ -40,6 +40,46 @@ import crypto from "node:crypto";
 
 // src/policy/approvals.ts
 import { execFile } from "node:child_process";
+
+// src/policy/child-env.ts
+var BASE = [
+  "SystemRoot",
+  "windir",
+  "SystemDrive",
+  "ComSpec",
+  "Path",
+  "PATHEXT",
+  "TEMP",
+  "TMP",
+  "USERPROFILE",
+  "USERNAME",
+  "USERDOMAIN",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "ProgramData",
+  "ProgramFiles",
+  "ProgramFiles(x86)",
+  "ProgramW6432",
+  "CommonProgramFiles",
+  "CommonProgramFiles(x86)",
+  "PSModulePath",
+  "PROCESSOR_ARCHITECTURE",
+  "NUMBER_OF_PROCESSORS",
+  "OS",
+  "OneDrive"
+];
+function childEnv(extra) {
+  const env = {};
+  for (const k of BASE) {
+    const v = process.env[k];
+    if (v !== void 0) env[k] = v;
+  }
+  return { ...env, ...extra };
+}
+
+// src/policy/approvals.ts
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -149,7 +189,7 @@ function nativeDialog(question) {
   }
   if (process.platform === "win32") {
     const ps = `Add-Type -AssemblyName PresentationFramework; $w=New-Object System.Windows.Window -Property @{Topmost=$true;ShowInTaskbar=$false;WindowStyle="None";AllowsTransparency=$true;Opacity=0;Width=1;Height=1;WindowStartupLocation="CenterScreen"}; $w.Show(); $w.Activate() | Out-Null; $r=[System.Windows.MessageBox]::Show($w,$env:DS_Q,$env:DS_T,[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Warning,[System.Windows.MessageBoxResult]::No); $w.Close(); if($r -eq "Yes"){"ALLOW"}else{"DENY"}`;
-    const env = { ...process.env, DS_Q: question.replace(/[\r\n]+/g, " ").slice(0, 400), DS_T: t().title };
+    const env = childEnv({ DS_Q: question.replace(/[\r\n]+/g, " ").slice(0, 400), DS_T: t().title });
     return new Promise((resolve) => execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeout: 12e4, env }, (err, out) => resolve(err ? false : /ALLOW/.test(out))));
   }
   return Promise.resolve(null);

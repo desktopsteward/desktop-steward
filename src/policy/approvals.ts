@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { childEnv } from "./child-env.js";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { t } from "./i18n.js";
@@ -56,7 +57,7 @@ function nativeDialog(question: string): Promise<boolean | null> {
     // An invisible topmost owner window keeps the box in front: a background process cannot bring a plain message box
     // over the app the user is in (it opened behind classic Outlook and timed out unseen).
     const ps = `Add-Type -AssemblyName PresentationFramework; $w=New-Object System.Windows.Window -Property @{Topmost=$true;ShowInTaskbar=$false;WindowStyle="None";AllowsTransparency=$true;Opacity=0;Width=1;Height=1;WindowStartupLocation="CenterScreen"}; $w.Show(); $w.Activate() | Out-Null; $r=[System.Windows.MessageBox]::Show($w,$env:DS_Q,$env:DS_T,[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Warning,[System.Windows.MessageBoxResult]::No); $w.Close(); if($r -eq "Yes"){"ALLOW"}else{"DENY"}`;
-    const env = { ...process.env, DS_Q: question.replace(/[\r\n]+/g, " ").slice(0, 400), DS_T: t().title };
+    const env = childEnv({ DS_Q: question.replace(/[\r\n]+/g, " ").slice(0, 400), DS_T: t().title });
     return new Promise((resolve) => execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeout: 120_000, env }, (err, out) => resolve(err ? false : /ALLOW/.test(out))));
   }
   return Promise.resolve(null);
