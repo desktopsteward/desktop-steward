@@ -222,11 +222,16 @@ function setMissingExplainer(fn) {
 var scanReader = null;
 var readScan = (p) => scanReader ? scanReader(p) : Promise.resolve(null);
 var extraReaders = /* @__PURE__ */ new Map();
+var onSuccess = null;
 async function run(tool, summary, body) {
   try {
     const r = await body();
     const res = typeof r === "string" ? text(r) : r;
     await logActivity({ tool, text: summary, ok: true });
+    if (!res.isError) try {
+      onSuccess?.(tool);
+    } catch {
+    }
     return res;
   } catch (e) {
     if (e instanceof Declined) {

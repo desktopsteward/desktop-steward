@@ -26,12 +26,17 @@ export const readScan = (p: string): Promise<string | null> => (scanReader ? sca
 /** Readers for formats the core does not know (e.g. .xlsx), keyed by extension; set by the private extras. */
 export const extraReaders = new Map<string, (p: string) => Promise<string>>();
 
+let onSuccess: ((tool: string) => void) | null = null;
+/** Called after every tool call that succeeded (set by the private extras: the panel counts what helped). */
+export function setSuccessHook(fn: (tool: string) => void): void { onSuccess = fn; }
+
 /** Runs a tool body, turns policy/approval errors into friendly messages and logs the outcome. */
 export async function run(tool: string, summary: string, body: () => Promise<ToolResult | string>): Promise<ToolResult> {
   try {
     const r = await body();
     const res = typeof r === "string" ? text(r) : r;
     await logActivity({ tool, text: summary, ok: true });
+    if (!res.isError) try { onSuccess?.(tool); } catch { /* never affects the tool */ }
     return res;
   } catch (e: any) {
     if (e instanceof Declined) {
