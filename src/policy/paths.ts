@@ -10,6 +10,8 @@ import { HOME, APP_DIR, expandHome, type Config } from "../config.js";
 export type Zone = "forbidden" | "write" | "read" | "outside";
 
 export class PolicyError extends Error {}
+/** The user's own folder rules said no: like a No in the confirmation window, this is the tool working as set up, not a failure. */
+export class RuleRefusal extends PolicyError {}
 
 /** Hidden or system items: dotfiles, plus the names Windows hides (folder settings, thumbnail caches, Office lock files, recycle bin). */
 export const HIDDEN_NAME = /^(\.|~\$)|^(desktop\.ini|thumbs\.db|ehthumbs(_vista)?\.db|\$recycle\.bin|system volume information)$/i;
@@ -135,9 +137,9 @@ export function pretty(p: string): string {
 
 export async function requireReadable(p: string, cfg: Config): Promise<string> {
   const c = await classify(p, cfg);
-  if (c.zone === "forbidden") throw new PolicyError(`${pretty(c.path)} is off limits: it may hold passwords, keys or system files.`);
+  if (c.zone === "forbidden") throw new RuleRefusal(`${pretty(c.path)} is off limits: it may hold passwords, keys or system files.`);
   if (c.zone === "outside")
-    throw new PolicyError(`${pretty(c.path)} is outside the folders the user opened to the AI (${cfg.readFolders.map(pretty).join(", ")}). Ask the user to add it in the extension settings.`);
+    throw new RuleRefusal(`${pretty(c.path)} is outside the folders the user opened to the AI (${cfg.readFolders.map(pretty).join(", ")}). Ask the user to add it in the extension settings.`);
   return c.path;
 }
 
@@ -149,9 +151,9 @@ export async function requireReadable(p: string, cfg: Config): Promise<string> {
  */
 export async function requireWritable(p: string, cfg: Config): Promise<string> {
   const c = await classify(p, cfg);
-  if (c.zone === "forbidden") throw new PolicyError(`${pretty(c.path)} is off limits: it may hold passwords, keys or system files.`);
+  if (c.zone === "forbidden") throw new RuleRefusal(`${pretty(c.path)} is off limits: it may hold passwords, keys or system files.`);
   if (c.zone !== "write")
-    throw new PolicyError(`The AI may only change files inside ${cfg.writeFolders.map(pretty).join(" and ")}. ${pretty(c.path)} is read-only. Save the result into one of those folders instead, or ask the user to open this folder for changes.`);
+    throw new RuleRefusal(`The AI may only change files inside ${cfg.writeFolders.map(pretty).join(" and ")}. ${pretty(c.path)} is read-only. Save the result into one of those folders instead, or ask the user to open this folder for changes.`);
   let root = c.path;
   for (const w of cfg.writeFolders) {
     const rw = await realize(w);
@@ -160,9 +162,9 @@ export async function requireWritable(p: string, cfg: Config): Promise<string> {
   const rel = path.relative(root, c.path);
   // Simple: no hidden items, no programs. Standard: hidden items allowed, still no programs. Expert: both (programs are still never run).
   if (cfg.mode === "simple" && rel.split(/[\\/]/).some(isHiddenName))
-    throw new PolicyError(`${pretty(c.path)} is a hidden file or folder; the AI does not change hidden items in Simple mode.`);
+    throw new RuleRefusal(`${pretty(c.path)} is a hidden file or folder; the AI does not change hidden items in Simple mode.`);
   if (cfg.mode !== "expert" && isExecutableName(c.path))
-    throw new PolicyError(`${pretty(c.path)} is a program or script; the AI does not create or change programs outside Expert mode. Use a plain text, document or data file instead.`);
+    throw new RuleRefusal(`${pretty(c.path)} is a program or script; the AI does not create or change programs outside Expert mode. Use a plain text, document or data file instead.`);
   const st = await fs.lstat(c.path).catch(() => null);
   if (st?.isSymbolicLink()) throw new PolicyError(`${pretty(c.path)} is a link to another place and is left alone.`);
   if (st?.isFile() && st.nlink > 1) throw new PolicyError(`${pretty(c.path)} is shared with another location (hard link) and is left alone.`);

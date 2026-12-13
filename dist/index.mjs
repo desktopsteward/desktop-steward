@@ -5,12 +5,13 @@ import {
 import {
   HIDDEN_GLOBS,
   PolicyError,
+  RuleRefusal,
   isHiddenName,
   missing,
   pretty,
   requireReadable,
   requireWritable
-} from "./lib/chunk-FZDAINZB.mjs";
+} from "./lib/chunk-CU7GTXXA.mjs";
 import {
   ACTIVITY_FILE,
   ensureDirs,
@@ -236,7 +237,11 @@ async function run(tool, summary, body) {
   } catch (e) {
     if (e instanceof Declined) {
       await logActivity({ tool, text: `${summary} \u2014 declined by the user`, ok: false });
-      return text(e.message);
+      return { ...text(e.message), _meta: { "desktopsteward/declined": true } };
+    }
+    if (e instanceof RuleRefusal || e instanceof ApprovalRequired) {
+      await logActivity({ tool, text: `${summary} \u2014 ${e.message}`, ok: false });
+      return { ...text(e.message), _meta: { "desktopsteward/refused": true } };
     }
     if (e?.code === "ENOENT" && typeof e.path === "string" && explainMissing) e = await explainMissing(e.path).catch(() => e);
     const msg = e instanceof PolicyError || e instanceof ApprovalRequired ? e.message : `Could not ${summary}: ${e?.message ?? e}`;
@@ -265,10 +270,10 @@ var MAX_LINE_CHARS = 2e3;
 var BINARY_DOC = /\.(docx?|xlsx?|pptx?|pdf|odt|ods|odp|pages|numbers|key|zip|rar|7z|png|jpe?g|gif|webp|heic|tiff?|mp3|mp4|mov)$/i;
 var sameCase = process.platform === "linux" ? (a) => a : (a) => a.normalize("NFC").toLowerCase();
 async function refuseRoot(real, cfg) {
-  const { realize, isInside } = await import("./lib/paths-YQ5WZHAD.mjs");
+  const { realize, isInside, RuleRefusal: RuleRefusal2 } = await import("./lib/paths-DNNR43SY.mjs");
   for (const w of cfg.writeFolders) {
     const rw = await realize(w);
-    if (isInside(real, rw)) throw new PolicyError(`${pretty(real)} is one of the folders opened to the AI (or contains one). It can be tidied inside, but not moved or deleted itself.`);
+    if (isInside(real, rw)) throw new RuleRefusal2(`${pretty(real)} is one of the folders opened to the AI (or contains one). It can be tidied inside, but not moved or deleted itself.`);
   }
 }
 async function hashFile(p) {
@@ -484,7 +489,7 @@ ${page.join("\n")}${more}`;
     },
     async ({ moves }) => run("move_files", `move ${moves.length} item(s)`, async () => {
       const plan = [];
-      const { isInside } = await import("./lib/paths-YQ5WZHAD.mjs");
+      const { isInside } = await import("./lib/paths-DNNR43SY.mjs");
       const seenFrom = /* @__PURE__ */ new Map();
       const seenTo = /* @__PURE__ */ new Map();
       for (const m of moves) {
@@ -868,7 +873,7 @@ function registerExtras(_ctx) {
 }
 
 // src/version.ts
-var VERSION = "0.3.9";
+var VERSION = "0.3.10";
 
 // src/index.ts
 function createServer(cfg, journal, version = VERSION) {

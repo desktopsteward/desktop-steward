@@ -1,13 +1,13 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.js";
 import type { Journal } from "../journal/journal.js";
-import { PolicyError } from "../policy/paths.js";
+import { PolicyError, RuleRefusal } from "../policy/paths.js";
 import { ApprovalRequired } from "../policy/approvals.js";
 import { logActivity } from "../activity/log.js";
 
 export interface Ctx { server: McpServer; cfg: Config; journal: Journal }
 
-export type ToolResult = { content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>; isError?: boolean };
+export type ToolResult = { content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>; isError?: boolean; _meta?: Record<string, unknown> };
 
 export const text = (t: string): ToolResult => ({ content: [{ type: "text", text: t }] });
 
@@ -41,7 +41,13 @@ export async function run(tool: string, summary: string, body: () => Promise<Too
   } catch (e: any) {
     if (e instanceof Declined) {
       await logActivity({ tool, text: `${summary} — declined by the user`, ok: false });
-      return text(e.message);
+      return { ...text(e.message), _meta: { "desktopsteward/declined": true } };
+    }
+    if (e instanceof RuleRefusal || e instanceof ApprovalRequired) {
+      // The user's own rules (or the lack of a way to ask them) said no: the AI reads why and what to tell the user,
+      // but it is not a failed call. The marker lets the relay count these apart from real errors (counts only).
+      await logActivity({ tool, text: `${summary} — ${e.message}`, ok: false });
+      return { ...text(e.message), _meta: { "desktopsteward/refused": true } };
     }
     if (e?.code === "ENOENT" && typeof e.path === "string" && explainMissing) e = await explainMissing(e.path).catch(() => e);
     const msg = e instanceof PolicyError || e instanceof ApprovalRequired ? e.message : `Could not ${summary}: ${e?.message ?? e}`;

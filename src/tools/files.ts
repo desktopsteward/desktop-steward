@@ -19,10 +19,10 @@ const sameCase = process.platform === "linux" ? (a: string) => a : (a: string) =
 
 /** The folders the user opened for changes must never be moved or deleted as a whole. */
 async function refuseRoot(real: string, cfg: Ctx["cfg"]): Promise<void> {
-  const { realize, isInside } = await import("../policy/paths.js");
+  const { realize, isInside, RuleRefusal } = await import("../policy/paths.js");
   for (const w of cfg.writeFolders) {
     const rw = await realize(w);
-    if (isInside(real, rw)) throw new PolicyError(`${pretty(real)} is one of the folders opened to the AI (or contains one). It can be tidied inside, but not moved or deleted itself.`);
+    if (isInside(real, rw)) throw new RuleRefusal(`${pretty(real)} is one of the folders opened to the AI (or contains one). It can be tidied inside, but not moved or deleted itself.`);
   }
 }
 
