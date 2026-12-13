@@ -868,7 +868,7 @@ function registerExtras(_ctx) {
 }
 
 // src/version.ts
-var VERSION = "0.3.8";
+var VERSION = "0.3.9";
 
 // src/index.ts
 function createServer(cfg, journal, version = VERSION) {
