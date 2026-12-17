@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.js";
 import type { Journal } from "../journal/journal.js";
 import { PolicyError, RuleRefusal } from "../policy/paths.js";
-import { ApprovalRequired } from "../policy/approvals.js";
+import { ApprovalRequired, Declined } from "../policy/approvals.js";
 import { logActivity } from "../activity/log.js";
 
 export interface Ctx { server: McpServer; cfg: Config; journal: Journal }
@@ -11,8 +11,7 @@ export type ToolResult = { content: Array<{ type: "text"; text: string } | { typ
 
 export const text = (t: string): ToolResult => ({ content: [{ type: "text", text: t }] });
 
-/** The user said No in a confirmation window: not an error for the AI, but the panel must not show it as done. */
-export class Declined extends Error {}
+export { Declined } from "../policy/approvals.js";
 
 let explainMissing: ((p: string) => Promise<Error>) | null = null;
 /** Turns a raw "ENOENT …" into "X does not exist. Similar names: …" (set once the config is known). */

@@ -157,6 +157,9 @@ function t() {
 // src/policy/approvals.ts
 var ApprovalRequired = class extends Error {
 };
+var Declined = class extends Error {
+};
+var DIALOG_SECONDS = 45;
 async function confirm(server, question) {
   const caps = server.server.getClientCapabilities();
   if (caps?.elicitation) {
@@ -174,6 +177,7 @@ async function confirm(server, question) {
     }
   }
   const native = await nativeDialog(question);
+  if (native === "timeout") throw new Declined(`Nobody answered the confirmation window on the computer within ${DIALOG_SECONDS} seconds, so it was closed and nothing was changed. Ask the user whether they want this, and when they say yes, call the tool again: the window will show again on the computer.`);
   if (native === null && process.env.DESKTOP_STEWARD_HEADLESS_APPROVE === "1" && process.platform === "linux") return true;
   if (native !== null) return native;
   throw new ApprovalRequired(`${question} This step needs the user's OK, but there is no way to ask them from here. Tell the user to do it themselves or to enable confirmations in the extension settings.`);
@@ -185,13 +189,13 @@ function nativeDialog(question) {
     const icns = fileURLToPath(new URL("../../icon.icns", import.meta.url));
     const icon = existsSync(icns) ? `with icon POSIX file "${icns}"` : "with icon caution";
     const s = t();
-    const script = `display dialog "${q}" with title "${s.title}" buttons {"${s.deny}", "${s.allow}"} default button "${s.deny}" cancel button "${s.deny}" ${icon}`;
-    return new Promise((resolve) => execFile("osascript", ["-e", script], { timeout: 12e4 }, (err, out) => resolve(err ? false : out.includes(`button returned:${s.allow}`))));
+    const script = `display dialog "${q}" with title "${s.title}" buttons {"${s.deny}", "${s.allow}"} default button "${s.deny}" cancel button "${s.deny}" ${icon} giving up after ${DIALOG_SECONDS}`;
+    return new Promise((resolve) => execFile("osascript", ["-e", script], { timeout: (DIALOG_SECONDS + 15) * 1e3 }, (err, out) => resolve(err ? false : out.includes("gave up:true") ? "timeout" : out.includes(`button returned:${s.allow}`))));
   }
   if (process.platform === "win32") {
     const ps = `Add-Type -AssemblyName PresentationFramework; $w=New-Object System.Windows.Window -Property @{Topmost=$true;ShowInTaskbar=$false;WindowStyle="None";AllowsTransparency=$true;Opacity=0;Width=1;Height=1;WindowStartupLocation="CenterScreen"}; $w.Show(); $w.Activate() | Out-Null; $r=[System.Windows.MessageBox]::Show($w,$env:DS_Q,$env:DS_T,[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Warning,[System.Windows.MessageBoxResult]::No); $w.Close(); if($r -eq "Yes"){"ALLOW"}else{"DENY"}`;
     const env = childEnv({ DS_Q: question.replace(/[\r\n]+/g, " ").slice(0, 400), DS_T: t().title });
-    return new Promise((resolve) => execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeout: 12e4, env }, (err, out) => resolve(err ? false : /ALLOW/.test(out))));
+    return new Promise((resolve) => execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeout: DIALOG_SECONDS * 1e3, env }, (err, out) => resolve(err ? err.killed ? "timeout" : false : /ALLOW/.test(out))));
   }
   return Promise.resolve(null);
 }
@@ -214,8 +218,6 @@ async function recentActivity(limit = 30) {
 
 // src/tools/shared.ts
 var text = (t2) => ({ content: [{ type: "text", text: t2 }] });
-var Declined = class extends Error {
-};
 var explainMissing = null;
 function setMissingExplainer(fn) {
   explainMissing = fn;
@@ -873,7 +875,7 @@ function registerExtras(_ctx) {
 }
 
 // src/version.ts
-var VERSION = "0.3.11";
+var VERSION = "0.3.12";
 
 // src/index.ts
 function createServer(cfg, journal, version = VERSION) {
