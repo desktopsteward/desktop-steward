@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.js";
 import type { Journal } from "../journal/journal.js";
 import { PolicyError, RuleRefusal } from "../policy/paths.js";
-import { ApprovalRequired, Declined } from "../policy/approvals.js";
+import { ApprovalRequired, Declined, takePendingHint } from "../policy/approvals.js";
 import { logActivity } from "../activity/log.js";
 
 export interface Ctx { server: McpServer; cfg: Config; journal: Journal }
@@ -34,10 +34,13 @@ export async function run(tool: string, summary: string, body: () => Promise<Too
   try {
     const r = await body();
     const res = typeof r === "string" ? text(r) : r;
+    const tip = takePendingHint();
+    if (tip && !res.isError) res.content.push({ type: "text", text: tip });
     await logActivity({ tool, text: summary, ok: true });
     if (!res.isError) try { onSuccess?.(tool); } catch { /* never affects the tool */ }
     return res;
   } catch (e: any) {
+    takePendingHint();
     if (e instanceof Declined) {
       await logActivity({ tool, text: `${summary} — declined by the user`, ok: false });
       return { ...text(e.message), _meta: { "desktopsteward/declined": true } };

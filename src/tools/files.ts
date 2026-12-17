@@ -168,7 +168,7 @@ export function registerFileTools(ctx: Ctx): void {
         const existed = st !== null;
         if (existed && st.size > MAX_SNAPSHOT_BYTES) throw new PolicyError(`${pretty(real)} is ${human(st.size)}; files this large are not replaced because a copy for undo cannot be kept.`);
         if (existed && mode === "rewrite") {
-          const ok = await confirm(server, t().replace(pretty(real)));
+          const ok = await confirm(server, t().replace(pretty(real)), "files");
           if (!ok) throw new Declined("The user did not allow replacing this file.");
         }
         const id = journal.newId();
@@ -276,7 +276,7 @@ export function registerFileTools(ctx: Ctx): void {
           if (seenFrom.has(sameCase(m.to)) && !m.caseOnly) throw new PolicyError(`${pretty(m.to)} is also being moved away in the same request; do it in two steps.`);
         }
         if (plan.length > cfg.confirmThreshold) {
-          const ok = await confirm(server, t().move(plan.length, pretty(plan[0].from), pretty(plan[0].to)));
+          const ok = await confirm(server, t().move(plan.length, pretty(plan[0].from), pretty(plan[0].to)), "files");
           if (!ok) throw new Declined("The user did not allow this move.");
         }
         const id = journal.newId();
@@ -321,7 +321,7 @@ export function registerFileTools(ctx: Ctx): void {
         }
         if (cfg.askBeforeDelete) {
           const sample = reals.slice(0, 3).map(pretty).join(", ") + (reals.length > 3 ? ", …" : "");
-          const ok = await confirm(server, t().del(reals.length, sample, cfg.keepHistoryDays));
+          const ok = await confirm(server, t().del(reals.length, sample, cfg.keepHistoryDays), "delete");
           if (!ok) throw new Declined("The user did not allow deleting.");
         }
         const id = journal.newId();

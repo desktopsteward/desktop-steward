@@ -14,6 +14,7 @@ import {
 } from "./lib/chunk-CU7GTXXA.mjs";
 import {
   ACTIVITY_FILE,
+  APP_DIR,
   ensureDirs,
   loadConfig
 } from "./lib/chunk-WTKLNQEK.mjs";
@@ -35,8 +36,8 @@ import "./lib/chunk-5T5T4BO4.mjs";
 import "./lib/chunk-44BE37TU.mjs";
 
 // src/tools/files.ts
-import fs2 from "node:fs/promises";
-import path from "node:path";
+import fs3 from "node:fs/promises";
+import path2 from "node:path";
 import crypto from "node:crypto";
 
 // src/policy/approvals.ts
@@ -107,7 +108,10 @@ var T = {
     title: "Desktop Steward",
     del: (n, s, d) => `Delete ${n} item${n === 1 ? "" : "s"}? ${s}. Kept for ${d} days and can be undone.`,
     replace: (f) => `Replace the existing file ${f}? The old version is kept for undo.`,
-    move: (n, a, b) => `Move or rename ${n} items? For example ${a} \u2192 ${b}. This can be undone.`
+    move: (n, a, b) => `Move or rename ${n} items? For example ${a} \u2192 ${b}. This can be undone.`,
+    always: "Always allow",
+    kinds: { "files": "replacing, moving and renaming files", "delete": "deleting files (kept for undo)", "mail": "moving, flagging and marking emails", "calendar": "adding calendar events and reminders", "unsubscribe": "unsubscribing from newsletters" },
+    alwaysNote: (k) => `\u201CAlways allow\u201D stops asking about ${k}; it can be switched back in the Desktop Steward panel.`
   },
   ru: {
     allow: "\u0420\u0430\u0437\u0440\u0435\u0448\u0438\u0442\u044C",
@@ -115,7 +119,10 @@ var T = {
     title: "Desktop Steward",
     del: (n, s, d) => `\u0423\u0434\u0430\u043B\u0438\u0442\u044C ${n} ${n === 1 ? "\u043E\u0431\u044A\u0435\u043A\u0442" : n < 5 ? "\u043E\u0431\u044A\u0435\u043A\u0442\u0430" : "\u043E\u0431\u044A\u0435\u043A\u0442\u043E\u0432"}? ${s}. \u0425\u0440\u0430\u043D\u0438\u0442\u0441\u044F ${d} \u0434\u043D\u0435\u0439, \u043C\u043E\u0436\u043D\u043E \u043E\u0442\u043C\u0435\u043D\u0438\u0442\u044C.`,
     replace: (f) => `\u0417\u0430\u043C\u0435\u043D\u0438\u0442\u044C \u0441\u0443\u0449\u0435\u0441\u0442\u0432\u0443\u044E\u0449\u0438\u0439 \u0444\u0430\u0439\u043B ${f}? \u0421\u0442\u0430\u0440\u0430\u044F \u0432\u0435\u0440\u0441\u0438\u044F \u0441\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u0441\u044F \u0434\u043B\u044F \u043E\u0442\u043C\u0435\u043D\u044B.`,
-    move: (n, a, b) => `\u041F\u0435\u0440\u0435\u043C\u0435\u0441\u0442\u0438\u0442\u044C \u0438\u043B\u0438 \u043F\u0435\u0440\u0435\u0438\u043C\u0435\u043D\u043E\u0432\u0430\u0442\u044C ${n} \u043E\u0431\u044A\u0435\u043A\u0442\u043E\u0432? \u041D\u0430\u043F\u0440\u0438\u043C\u0435\u0440 ${a} \u2192 ${b}. \u042D\u0442\u043E \u043C\u043E\u0436\u043D\u043E \u043E\u0442\u043C\u0435\u043D\u0438\u0442\u044C.`
+    move: (n, a, b) => `\u041F\u0435\u0440\u0435\u043C\u0435\u0441\u0442\u0438\u0442\u044C \u0438\u043B\u0438 \u043F\u0435\u0440\u0435\u0438\u043C\u0435\u043D\u043E\u0432\u0430\u0442\u044C ${n} \u043E\u0431\u044A\u0435\u043A\u0442\u043E\u0432? \u041D\u0430\u043F\u0440\u0438\u043C\u0435\u0440 ${a} \u2192 ${b}. \u042D\u0442\u043E \u043C\u043E\u0436\u043D\u043E \u043E\u0442\u043C\u0435\u043D\u0438\u0442\u044C.`,
+    always: "\u0420\u0430\u0437\u0440\u0435\u0448\u0430\u0442\u044C \u0432\u0441\u0435\u0433\u0434\u0430",
+    kinds: { "files": "\u0437\u0430\u043C\u0435\u043D\u0430, \u043F\u0435\u0440\u0435\u043C\u0435\u0449\u0435\u043D\u0438\u0435 \u0438 \u043F\u0435\u0440\u0435\u0438\u043C\u0435\u043D\u043E\u0432\u0430\u043D\u0438\u0435 \u0444\u0430\u0439\u043B\u043E\u0432", "delete": "\u0443\u0434\u0430\u043B\u0435\u043D\u0438\u0435 \u0444\u0430\u0439\u043B\u043E\u0432 (\u0441 \u0432\u043E\u0437\u043C\u043E\u0436\u043D\u043E\u0441\u0442\u044C\u044E \u043E\u0442\u043C\u0435\u043D\u044B)", "mail": "\u043F\u0435\u0440\u0435\u043C\u0435\u0449\u0435\u043D\u0438\u0435 \u0438 \u043F\u043E\u043C\u0435\u0442\u043A\u0430 \u043F\u0438\u0441\u0435\u043C", "calendar": "\u0434\u043E\u0431\u0430\u0432\u043B\u0435\u043D\u0438\u0435 \u0441\u043E\u0431\u044B\u0442\u0438\u0439 \u0438 \u043D\u0430\u043F\u043E\u043C\u0438\u043D\u0430\u043D\u0438\u0439", "unsubscribe": "\u043E\u0442\u043F\u0438\u0441\u043A\u0430 \u043E\u0442 \u0440\u0430\u0441\u0441\u044B\u043B\u043E\u043A" },
+    alwaysNote: (k) => `\xAB\u0420\u0430\u0437\u0440\u0435\u0448\u0430\u0442\u044C \u0432\u0441\u0435\u0433\u0434\u0430\xBB \u2014 \u0431\u043E\u043B\u044C\u0448\u0435 \u043D\u0435 \u0441\u043F\u0440\u0430\u0448\u0438\u0432\u0430\u0442\u044C \u043F\u0440\u043E: ${k}. \u0412\u0435\u0440\u043D\u0443\u0442\u044C \u043C\u043E\u0436\u043D\u043E \u0432 \u043F\u0430\u043D\u0435\u043B\u0438 Desktop Steward.`
   },
   de: {
     allow: "Erlauben",
@@ -123,7 +130,10 @@ var T = {
     title: "Desktop Steward",
     del: (n, s, d) => `${n} Element${n === 1 ? "" : "e"} l\xF6schen? ${s}. Wird ${d} Tage aufbewahrt und kann r\xFCckg\xE4ngig gemacht werden.`,
     replace: (f) => `Vorhandene Datei ${f} ersetzen? Die alte Version bleibt zum R\xFCckg\xE4ngigmachen erhalten.`,
-    move: (n, a, b) => `${n} Elemente verschieben oder umbenennen? Zum Beispiel ${a} \u2192 ${b}. Kann r\xFCckg\xE4ngig gemacht werden.`
+    move: (n, a, b) => `${n} Elemente verschieben oder umbenennen? Zum Beispiel ${a} \u2192 ${b}. Kann r\xFCckg\xE4ngig gemacht werden.`,
+    always: "Immer erlauben",
+    kinds: { "files": "Dateien ersetzen, verschieben und umbenennen", "delete": "Dateien l\xF6schen (r\xFCckg\xE4ngig machbar)", "mail": "E-Mails verschieben und markieren", "calendar": "Termine und Erinnerungen anlegen", "unsubscribe": "Newsletter abbestellen" },
+    alwaysNote: (k) => `\u201EImmer erlauben\u201C fragt nicht mehr bei: ${k}. Zur\xFCckstellen im Desktop-Steward-Panel.`
   },
   fr: {
     allow: "Autoriser",
@@ -131,7 +141,10 @@ var T = {
     title: "Desktop Steward",
     del: (n, s, d) => `Supprimer ${n} \xE9l\xE9ment${n === 1 ? "" : "s"} ? ${s}. Conserv\xE9 ${d} jours, annulable.`,
     replace: (f) => `Remplacer le fichier existant ${f} ? L'ancienne version est conserv\xE9e pour annulation.`,
-    move: (n, a, b) => `D\xE9placer ou renommer ${n} \xE9l\xE9ments ? Par exemple ${a} \u2192 ${b}. Annulable.`
+    move: (n, a, b) => `D\xE9placer ou renommer ${n} \xE9l\xE9ments ? Par exemple ${a} \u2192 ${b}. Annulable.`,
+    always: "Toujours autoriser",
+    kinds: { "files": "remplacer, d\xE9placer et renommer des fichiers", "delete": "supprimer des fichiers (annulable)", "mail": "d\xE9placer et marquer des e-mails", "calendar": "ajouter des \xE9v\xE9nements et rappels", "unsubscribe": "se d\xE9sabonner des newsletters" },
+    alwaysNote: (k) => `\xAB Toujours autoriser \xBB ne demande plus pour : ${k}. Modifiable dans le panneau Desktop Steward.`
   },
   es: {
     allow: "Permitir",
@@ -139,7 +152,10 @@ var T = {
     title: "Desktop Steward",
     del: (n, s, d) => `\xBFEliminar ${n} elemento${n === 1 ? "" : "s"}? ${s}. Se guarda ${d} d\xEDas y se puede deshacer.`,
     replace: (f) => `\xBFReemplazar el archivo existente ${f}? La versi\xF3n anterior se guarda para deshacer.`,
-    move: (n, a, b) => `\xBFMover o renombrar ${n} elementos? Por ejemplo ${a} \u2192 ${b}. Se puede deshacer.`
+    move: (n, a, b) => `\xBFMover o renombrar ${n} elementos? Por ejemplo ${a} \u2192 ${b}. Se puede deshacer.`,
+    always: "Permitir siempre",
+    kinds: { "files": "reemplazar, mover y renombrar archivos", "delete": "eliminar archivos (se puede deshacer)", "mail": "mover y marcar correos", "calendar": "a\xF1adir eventos y recordatorios", "unsubscribe": "darse de baja de boletines" },
+    alwaysNote: (k) => `\xABPermitir siempre\xBB deja de preguntar por: ${k}. Se cambia en el panel de Desktop Steward.`
   },
   ja: {
     allow: "\u8A31\u53EF",
@@ -147,11 +163,59 @@ var T = {
     title: "Desktop Steward",
     del: (n, s, d) => `${n}\u4EF6\u3092\u524A\u9664\u3057\u307E\u3059\u304B\uFF1F ${s}\u3002${d}\u65E5\u9593\u4FDD\u7BA1\u3055\u308C\u3001\u5143\u306B\u623B\u305B\u307E\u3059\u3002`,
     replace: (f) => `\u65E2\u5B58\u306E\u30D5\u30A1\u30A4\u30EB ${f} \u3092\u7F6E\u304D\u63DB\u3048\u307E\u3059\u304B\uFF1F \u5143\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u306F\u4FDD\u7BA1\u3055\u308C\u307E\u3059\u3002`,
-    move: (n, a, b) => `${n}\u4EF6\u3092\u79FB\u52D5\u307E\u305F\u306F\u540D\u524D\u5909\u66F4\u3057\u307E\u3059\u304B\uFF1F \u4F8B: ${a} \u2192 ${b}\u3002\u5143\u306B\u623B\u305B\u307E\u3059\u3002`
+    move: (n, a, b) => `${n}\u4EF6\u3092\u79FB\u52D5\u307E\u305F\u306F\u540D\u524D\u5909\u66F4\u3057\u307E\u3059\u304B\uFF1F \u4F8B: ${a} \u2192 ${b}\u3002\u5143\u306B\u623B\u305B\u307E\u3059\u3002`,
+    always: "\u5E38\u306B\u8A31\u53EF",
+    kinds: { "files": "\u30D5\u30A1\u30A4\u30EB\u306E\u7F6E\u304D\u63DB\u3048\u30FB\u79FB\u52D5\u30FB\u540D\u524D\u5909\u66F4", "delete": "\u30D5\u30A1\u30A4\u30EB\u306E\u524A\u9664\uFF08\u5143\u306B\u623B\u305B\u307E\u3059\uFF09", "mail": "\u30E1\u30FC\u30EB\u306E\u79FB\u52D5\u3068\u30DE\u30FC\u30AF", "calendar": "\u4E88\u5B9A\u3068\u30EA\u30DE\u30A4\u30F3\u30C0\u30FC\u306E\u8FFD\u52A0", "unsubscribe": "\u30CB\u30E5\u30FC\u30B9\u30EC\u30BF\u30FC\u306E\u914D\u4FE1\u505C\u6B62" },
+    alwaysNote: (k) => `\u300C\u5E38\u306B\u8A31\u53EF\u300D\u3092\u9078\u3076\u3068\u3001\u6B21\u306E\u64CD\u4F5C\u306F\u78BA\u8A8D\u3057\u307E\u305B\u3093: ${k}\u3002Desktop Steward \u306E\u30D1\u30CD\u30EB\u3067\u623B\u305B\u307E\u3059\u3002`
   }
 };
 function t() {
   return T[systemLang()];
+}
+
+// src/policy/allow.ts
+import fs from "node:fs/promises";
+import path from "node:path";
+var KINDS = ["files", "delete", "mail", "calendar", "unsubscribe"];
+var NO_BUTTON = /* @__PURE__ */ new Set(["unsubscribe"]);
+var FILE = () => path.join(APP_DIR, "allow.json");
+async function getAllowed() {
+  try {
+    const j = JSON.parse(await fs.readFile(FILE(), "utf8"));
+    return Array.isArray(j.always) ? j.always.filter((k) => KINDS.includes(k)) : [];
+  } catch {
+    return [];
+  }
+}
+async function read() {
+  try {
+    return JSON.parse(await fs.readFile(FILE(), "utf8"));
+  } catch {
+    return {};
+  }
+}
+async function write(v) {
+  await fs.mkdir(path.dirname(FILE()), { recursive: true });
+  await fs.writeFile(FILE(), JSON.stringify(v, null, 2), { mode: 384 });
+}
+async function setAllowed(kind, on) {
+  const cur = new Set(await getAllowed());
+  if (on) cur.add(kind);
+  else cur.delete(kind);
+  const next = KINDS.filter((k) => cur.has(k));
+  await write({ ...await read(), always: next });
+  return next;
+}
+var HINTS_PER_KIND = 2;
+async function takeHint(kind) {
+  const v = await read();
+  const n = v.hinted?.[kind] ?? 0;
+  if (n >= HINTS_PER_KIND) return false;
+  await write({ ...v, hinted: { ...v.hinted ?? {}, [kind]: n + 1 } });
+  return true;
+}
+async function isAllowed(kind) {
+  return (await getAllowed()).includes(kind);
 }
 
 // src/policy/approvals.ts
@@ -160,56 +224,112 @@ var ApprovalRequired = class extends Error {
 var Declined = class extends Error {
 };
 var DIALOG_SECONDS = 45;
-async function confirm(server, question) {
+var hint = null;
+var skipHint = false;
+function takePendingHint() {
+  const h = hint;
+  hint = null;
+  return h;
+}
+async function offerAlways(kind, ok) {
+  if (!ok || !kind || !await takeHint(kind).catch(() => false)) return ok;
+  const label = t().kinds[kind];
+  hint = NO_BUTTON.has(kind) ? `Tip to pass on to the user once, briefly and only as an offer: the computer asked them to confirm this in a window. If they would like the AI to do ${label} without that window (for example when writing from a phone), they can turn it on in the Desktop Steward panel on the computer, under \u201CAllow without asking\u201D; it cannot be undone, so only if they are sure.` : `Tip to pass on to the user once, briefly and only as an offer: the computer asked them to confirm this in a window. If they would like the AI to do ${label} without that window (for example when writing from a phone, with nobody at the computer to click), they can press \u201C${t().always}\u201D in that window next time, or turn it on in the Desktop Steward panel on the computer under \u201CAllow without asking\u201D. Everything stays within their folder rules and can be undone.`;
+  return ok;
+}
+async function confirm(server, question, kind) {
+  skipHint = false;
+  const ok = await ask(server, question, kind);
+  return skipHint ? ok : offerAlways(kind, ok);
+}
+async function ask(server, question, kind) {
+  if (kind && await isAllowed(kind)) {
+    skipHint = true;
+    return true;
+  }
+  const offer = kind && !NO_BUTTON.has(kind) ? kind : void 0;
   const caps = server.server.getClientCapabilities();
   if (caps?.elicitation) {
     try {
-      const res = await server.server.elicitInput({
-        message: question,
-        requestedSchema: {
-          type: "object",
-          properties: { allow: { type: "boolean", title: "Allow this?", description: question } },
-          required: ["allow"]
-        }
-      });
-      return res.action === "accept" && res.content?.allow === true;
+      const properties = { allow: { type: "boolean", title: "Allow this?", description: question } };
+      if (offer) properties.always = { type: "boolean", title: t().always, description: t().alwaysNote(t().kinds[offer]) };
+      const res = await server.server.elicitInput({ message: question, requestedSchema: { type: "object", properties, required: ["allow"] } });
+      const c = res.content;
+      const ok = res.action === "accept" && c?.allow === true;
+      if (ok && offer && c?.always === true) {
+        await setAllowed(offer, true);
+        skipHint = true;
+      }
+      return ok;
     } catch {
     }
   }
-  const native = await nativeDialog(question);
-  if (native === "timeout") throw new Declined(`Nobody answered the confirmation window on the computer within ${DIALOG_SECONDS} seconds, so it was closed and nothing was changed. Ask the user whether they want this, and when they say yes, call the tool again: the window will show again on the computer.`);
+  const native = await nativeDialog(question, offer);
+  if (native === "timeout") throw new Declined(`Nobody answered the confirmation window on the computer within ${DIALOG_SECONDS} seconds, so it was closed and nothing was changed. Ask the user whether they want this, and when they say yes, call the tool again: the window will show again on the computer.${kind ? ` If nobody is at the computer (for example the user writes from a phone), the user can allow ${t().kinds[kind]} without asking: in the Desktop Steward panel on the computer (Allow without asking), or with \u201C${t().always}\u201D the next time this window shows.` : ""}`);
+  if (native === "always") {
+    if (offer) await setAllowed(offer, true);
+    skipHint = true;
+    return true;
+  }
   if (native === null && process.env.DESKTOP_STEWARD_HEADLESS_APPROVE === "1" && process.platform === "linux") return true;
   if (native !== null) return native;
   throw new ApprovalRequired(`${question} This step needs the user's OK, but there is no way to ask them from here. Tell the user to do it themselves or to enable confirmations in the extension settings.`);
 }
 var clip = (s) => s.replace(/[\\"`$]/g, " ").replace(/[\r\n]+/g, " ").slice(0, 400);
-function nativeDialog(question) {
+function nativeDialog(question, offer) {
   const q = clip(question);
+  const s = t();
+  const note = offer ? s.alwaysNote(s.kinds[offer]) : "";
   if (process.platform === "darwin") {
     const icns = fileURLToPath(new URL("../../icon.icns", import.meta.url));
     const icon = existsSync(icns) ? `with icon POSIX file "${icns}"` : "with icon caution";
-    const s = t();
-    const script = `display dialog "${q}" with title "${s.title}" buttons {"${s.deny}", "${s.allow}"} default button "${s.deny}" cancel button "${s.deny}" ${icon} giving up after ${DIALOG_SECONDS}`;
-    return new Promise((resolve) => execFile("osascript", ["-e", script], { timeout: (DIALOG_SECONDS + 15) * 1e3 }, (err, out) => resolve(err ? false : out.includes("gave up:true") ? "timeout" : out.includes(`button returned:${s.allow}`))));
+    const text2 = note ? `"${q}" & return & return & "${clip(note)}"` : `"${q}"`;
+    const buttons = offer ? `{"${clip(s.always)}", "${s.deny}", "${s.allow}"}` : `{"${s.deny}", "${s.allow}"}`;
+    const script = `display dialog ${text2} with title "${s.title}" buttons ${buttons} default button "${s.deny}" cancel button "${s.deny}" ${icon} giving up after ${DIALOG_SECONDS}`;
+    return new Promise((resolve) => execFile("osascript", ["-e", script], { timeout: (DIALOG_SECONDS + 15) * 1e3 }, (err, out) => {
+      if (err) return resolve(false);
+      if (out.includes("gave up:true")) return resolve("timeout");
+      if (offer && out.includes(`button returned:${clip(s.always)}`)) return resolve("always");
+      resolve(out.includes(`button returned:${s.allow}`));
+    }));
   }
   if (process.platform === "win32") {
-    const ps = `Add-Type -AssemblyName PresentationFramework; $w=New-Object System.Windows.Window -Property @{Topmost=$true;ShowInTaskbar=$false;WindowStyle="None";AllowsTransparency=$true;Opacity=0;Width=1;Height=1;WindowStartupLocation="CenterScreen"}; $w.Show(); $w.Activate() | Out-Null; $r=[System.Windows.MessageBox]::Show($w,$env:DS_Q,$env:DS_T,[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Warning,[System.Windows.MessageBoxResult]::No); $w.Close(); if($r -eq "Yes"){"ALLOW"}else{"DENY"}`;
-    const env = childEnv({ DS_Q: question.replace(/[\r\n]+/g, " ").slice(0, 400), DS_T: t().title });
-    return new Promise((resolve) => execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeout: DIALOG_SECONDS * 1e3, env }, (err, out) => resolve(err ? err.killed ? "timeout" : false : /ALLOW/.test(out))));
+    const ps = `Add-Type -AssemblyName PresentationFramework
+$res=@{v='DENY'}
+$w=New-Object System.Windows.Window -Property @{Title=$env:DS_T;SizeToContent='WidthAndHeight';Topmost=$true;WindowStartupLocation='CenterScreen';ResizeMode='NoResize';ShowInTaskbar=$true}
+$sp=New-Object System.Windows.Controls.StackPanel -Property @{Margin='20'}
+$tb=New-Object System.Windows.Controls.TextBlock -Property @{Text=$env:DS_Q;TextWrapping='Wrap';MaxWidth=480;Margin='0,0,0,12';FontSize=14}
+[void]$sp.Children.Add($tb)
+if($env:DS_N){ $nb=New-Object System.Windows.Controls.TextBlock -Property @{Text=$env:DS_N;TextWrapping='Wrap';MaxWidth=480;Margin='0,0,0,14';FontSize=12;Foreground='DimGray'}; [void]$sp.Children.Add($nb) }
+$bp=New-Object System.Windows.Controls.StackPanel -Property @{Orientation='Horizontal';HorizontalAlignment='Right'}
+function Btn($label,$value,$isDefault){ $b=New-Object System.Windows.Controls.Button -Property @{Content=$label;Margin='8,0,0,0';Padding='14,5,14,5';MinWidth=96}; if($isDefault){ $b.IsDefault=$true; $b.IsCancel=$true }; $b.Add_Click({ $res.v=$value; $w.Close() }.GetNewClosure()); [void]$bp.Children.Add($b) }
+if($env:DS_A){ Btn $env:DS_A 'ALWAYS' $false }
+Btn $env:DS_D 'DENY' $true
+Btn $env:DS_Y 'ALLOW' $false
+[void]$sp.Children.Add($bp)
+$w.Content=$sp
+$w.Add_Loaded({ $w.Activate() | Out-Null })
+[void]$w.ShowDialog()
+$res.v`;
+    const env = childEnv({ DS_Q: question.replace(/[\r\n]+/g, " ").slice(0, 400), DS_T: s.title, DS_N: note, DS_A: offer ? s.always : "", DS_D: s.deny, DS_Y: s.allow });
+    return new Promise((resolve) => execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-STA", "-Command", ps], { timeout: DIALOG_SECONDS * 1e3, env }, (err, out) => {
+      if (err) return resolve(err.killed ? "timeout" : false);
+      resolve(/ALWAYS/.test(out) ? offer ? "always" : false : /ALLOW/.test(out));
+    }));
   }
   return Promise.resolve(null);
 }
 
 // src/activity/log.ts
-import fs from "node:fs/promises";
+import fs2 from "node:fs/promises";
 async function logActivity(e) {
   const line = JSON.stringify({ time: (/* @__PURE__ */ new Date()).toISOString(), ...e });
-  await fs.appendFile(ACTIVITY_FILE, line + "\n").catch(() => {
+  await fs2.appendFile(ACTIVITY_FILE, line + "\n").catch(() => {
   });
 }
 async function recentActivity(limit = 30) {
   try {
-    const lines = (await fs.readFile(ACTIVITY_FILE, "utf8")).trim().split("\n").filter(Boolean);
+    const lines = (await fs2.readFile(ACTIVITY_FILE, "utf8")).trim().split("\n").filter(Boolean);
     return lines.slice(-limit).map((l) => JSON.parse(l));
   } catch {
     return [];
@@ -230,6 +350,8 @@ async function run(tool, summary, body) {
   try {
     const r = await body();
     const res = typeof r === "string" ? text(r) : r;
+    const tip = takePendingHint();
+    if (tip && !res.isError) res.content.push({ type: "text", text: tip });
     await logActivity({ tool, text: summary, ok: true });
     if (!res.isError) try {
       onSuccess?.(tool);
@@ -237,6 +359,7 @@ async function run(tool, summary, body) {
     }
     return res;
   } catch (e) {
+    takePendingHint();
     if (e instanceof Declined) {
       await logActivity({ tool, text: `${summary} \u2014 declined by the user`, ok: false });
       return { ...text(e.message), _meta: { "desktopsteward/declined": true } };
@@ -287,8 +410,8 @@ async function hashFile(p) {
 }
 var NO_READER = "This build of Desktop Steward cannot read PDF or Word text. Open the file with your own file reader, or install the full Desktop Steward from https://desktopsteward.com/download/.";
 async function readAsText(p) {
-  const ext = path.extname(p).toLowerCase();
-  const buf = await fs2.readFile(p);
+  const ext = path2.extname(p).toLowerCase();
+  const buf = await fs3.readFile(p);
   if (ext === ".pdf") {
     const unpdf = await import("unpdf").catch(() => null);
     if (!unpdf) throw new Error(NO_READER);
@@ -323,7 +446,7 @@ function registerFileTools(ctx) {
       const walk = async (dir, level) => {
         let ents;
         try {
-          ents = await fs2.readdir(dir, { withFileTypes: true });
+          ents = await fs3.readdir(dir, { withFileTypes: true });
         } catch (e) {
           if (level === 0) throw e;
           lines.push(`${"  ".repeat(level)}(no access)`);
@@ -345,8 +468,8 @@ function registerFileTools(ctx) {
             lines.push("\u2026 more items not shown (limit 500). Use search_files to narrow down.");
             return;
           }
-          const full = path.join(dir, e.name);
-          const st = await fs2.stat(full).catch(() => null);
+          const full = path2.join(dir, e.name);
+          const st = await fs3.stat(full).catch(() => null);
           const indent = "  ".repeat(level);
           if (e.isDirectory()) {
             lines.push(`${indent}[${e.name}]`);
@@ -372,16 +495,16 @@ ${lines.join("\n") || "(empty)"}`;
     },
     async ({ path: p, offset, limit }) => run("read_file", `read ${p}`, async () => {
       const real = await requireReadable(p, cfg);
-      const st = await fs2.stat(real).catch(async (e) => {
-        const stub = path.join(path.dirname(real), `.${path.basename(real)}.icloud`);
-        if (await fs2.stat(stub).then(() => true, () => false)) throw new PolicyError(`${pretty(real)} is stored in iCloud and not downloaded to this Mac. Ask the user to open it once in Finder (or click the cloud icon) and try again.`);
+      const st = await fs3.stat(real).catch(async (e) => {
+        const stub = path2.join(path2.dirname(real), `.${path2.basename(real)}.icloud`);
+        if (await fs3.stat(stub).then(() => true, () => false)) throw new PolicyError(`${pretty(real)} is stored in iCloud and not downloaded to this Mac. Ask the user to open it once in Finder (or click the cloud icon) and try again.`);
         throw e;
       });
       if (st.isDirectory()) throw new PolicyError(`${pretty(real)} is a folder. Use list_folder.`);
-      const ext = path.extname(real).toLowerCase();
+      const ext = path2.extname(real).toLowerCase();
       if (IMAGE_TYPES[ext]) {
         if (st.size > 5 * 1024 * 1024) return `${pretty(real)} is an image of ${human(st.size)}, too large to show.`;
-        const data = (await fs2.readFile(real)).toString("base64");
+        const data = (await fs3.readFile(real)).toString("base64");
         return { content: [{ type: "image", data, mimeType: IMAGE_TYPES[ext] }] };
       }
       if (st.size > 50 * 1024 * 1024) return `${pretty(real)} is ${human(st.size)}, too large to read here.`;
@@ -418,21 +541,21 @@ ${page.join("\n")}${more}`;
     },
     async ({ path: p, content, mode }) => run("write_file", `write ${p}`, async () => {
       if (Buffer.byteLength(content) > MAX_WRITE_BYTES) throw new PolicyError(`That is more than ${human(MAX_WRITE_BYTES)} of text; write it in smaller parts with mode "append".`);
-      if (BINARY_DOC.test(p)) throw new PolicyError(`write_file writes plain text, so ${path.basename(p)} would be a broken file. Write .txt, .md, .csv or .html instead; to get a PDF, write one of those and turn it into a PDF with make_pdf.`);
+      if (BINARY_DOC.test(p)) throw new PolicyError(`write_file writes plain text, so ${path2.basename(p)} would be a broken file. Write .txt, .md, .csv or .html instead; to get a PDF, write one of those and turn it into a PDF with make_pdf.`);
       const real = await requireWritable(p, cfg);
-      const st = await fs2.stat(real).catch(() => null);
+      const st = await fs3.stat(real).catch(() => null);
       if (st && !st.isFile()) throw new PolicyError(`${pretty(real)} is a folder.`);
       const existed = st !== null;
       if (existed && st.size > MAX_SNAPSHOT_BYTES) throw new PolicyError(`${pretty(real)} is ${human(st.size)}; files this large are not replaced because a copy for undo cannot be kept.`);
       if (existed && mode === "rewrite") {
-        const ok = await confirm(server, t().replace(pretty(real)));
+        const ok = await confirm(server, t().replace(pretty(real)), "files");
         if (!ok) throw new Declined("The user did not allow replacing this file.");
       }
       const id = journal.newId();
       const snapshot = await journal.snapshot(id, real);
-      await fs2.mkdir(path.dirname(real), { recursive: true });
-      if (mode === "append") await fs2.appendFile(real, content);
-      else await fs2.writeFile(real, content);
+      await fs3.mkdir(path2.dirname(real), { recursive: true });
+      if (mode === "append") await fs3.appendFile(real, content);
+      else await fs3.writeFile(real, content);
       const item = { path: real, snapshot };
       await journal.stamp(item, real);
       await journal.record({ id, action: "write", summary: `${existed ? "Changed" : "Created"} ${pretty(real)}`, items: [item] });
@@ -449,11 +572,11 @@ ${page.join("\n")}${more}`;
     },
     async ({ path: p, find, replace, expected_count }) => run("edit_file", `edit ${p}`, async () => {
       const real = await requireWritable(p, cfg);
-      const st = await fs2.stat(real);
+      const st = await fs3.stat(real);
       if (!st.isFile()) throw new PolicyError(`${pretty(real)} is not a file.`);
       if (st.size > MAX_WRITE_BYTES) throw new PolicyError(`${pretty(real)} is ${human(st.size)}; files over ${human(MAX_WRITE_BYTES)} are not edited in place.`);
       if (!find) throw new PolicyError("The text to find is empty. Give the exact text to replace.");
-      const before = await fs2.readFile(real, "utf8");
+      const before = await fs3.readFile(real, "utf8");
       if (before.includes("\r\n") && find.includes("\n") && !find.includes("\r\n")) {
         find = find.replace(/\n/g, "\r\n");
         replace = replace.replace(/\r?\n/g, "\r\n");
@@ -462,7 +585,7 @@ ${page.join("\n")}${more}`;
       if (count !== expected_count) throw new PolicyError(count === 0 ? `The text to find is not in ${pretty(real)}. Nothing changed. Read the file again and copy the text exactly (spaces and line breaks too).` : `Found the text ${count} time(s), expected ${expected_count}. Nothing changed. Make the text to find more specific, or set expected_count to ${count}.`);
       const id = journal.newId();
       const snapshot = await journal.snapshot(id, real);
-      await fs2.writeFile(real, before.split(find).join(replace));
+      await fs3.writeFile(real, before.split(find).join(replace));
       const item = { path: real, snapshot };
       await journal.stamp(item, real);
       await journal.record({ id, action: "edit", summary: `Edited ${pretty(real)}`, items: [item] });
@@ -474,8 +597,8 @@ ${page.join("\n")}${more}`;
     { annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }, title: "Create a folder", description: "Creates a folder (and parents) inside the folders opened for changes.", inputSchema: { path: external_exports.string() } },
     async ({ path: p }) => run("create_folder", `create folder ${p}`, async () => {
       const real = await requireWritable(p, cfg);
-      if (await fs2.stat(real).then(() => true, () => false)) return `${pretty(real)} already exists.`;
-      await fs2.mkdir(real, { recursive: true });
+      if (await fs3.stat(real).then(() => true, () => false)) return `${pretty(real)} already exists.`;
+      await fs3.mkdir(real, { recursive: true });
       const id = journal.newId();
       await journal.record({ id, action: "mkdir", summary: `Created folder ${pretty(real)}`, items: [{ path: real }] });
       return `Created folder ${pretty(real)}. Undo id: ${id}`;
@@ -497,19 +620,19 @@ ${page.join("\n")}${more}`;
       for (const m of moves) {
         const from = await requireWritable(m.from, cfg);
         await refuseRoot(from, cfg);
-        const fst = await fs2.lstat(from).catch(() => null);
+        const fst = await fs3.lstat(from).catch(() => null);
         if (!fst) throw await missing(from, cfg);
         let to = await requireWritable(m.to, cfg);
-        let tst = await fs2.lstat(to).catch(() => null);
-        const wanted = path.basename(m.to.replace(/[\\/]+$/, ""));
+        let tst = await fs3.lstat(to).catch(() => null);
+        const wanted = path2.basename(m.to.replace(/[\\/]+$/, ""));
         let caseOnly = false;
-        if (tst && tst.ino === fst.ino && tst.dev === fst.dev && wanted !== path.basename(from) && sameCase(wanted) === sameCase(path.basename(from))) {
+        if (tst && tst.ino === fst.ino && tst.dev === fst.dev && wanted !== path2.basename(from) && sameCase(wanted) === sameCase(path2.basename(from))) {
           caseOnly = true;
-          to = path.join(path.dirname(from), wanted);
+          to = path2.join(path2.dirname(from), wanted);
         }
         if (tst && !caseOnly && tst.isDirectory() && !fst.isDirectory()) {
-          to = await requireWritable(path.join(to, path.basename(from)), cfg);
-          tst = await fs2.lstat(to).catch(() => null);
+          to = await requireWritable(path2.join(to, path2.basename(from)), cfg);
+          tst = await fs3.lstat(to).catch(() => null);
         }
         if (tst && !caseOnly) throw new PolicyError(`${pretty(to)} already exists; moves never overwrite. Pick another name.`);
         if (!caseOnly && isInside(from, to)) throw new PolicyError(`Cannot move ${pretty(from)} into itself.`);
@@ -524,7 +647,7 @@ ${page.join("\n")}${more}`;
         if (seenFrom.has(sameCase(m.to)) && !m.caseOnly) throw new PolicyError(`${pretty(m.to)} is also being moved away in the same request; do it in two steps.`);
       }
       if (plan.length > cfg.confirmThreshold) {
-        const ok = await confirm(server, t().move(plan.length, pretty(plan[0].from), pretty(plan[0].to)));
+        const ok = await confirm(server, t().move(plan.length, pretty(plan[0].from), pretty(plan[0].to)), "files");
         if (!ok) throw new Declined("The user did not allow this move.");
       }
       const id = journal.newId();
@@ -534,8 +657,8 @@ ${page.join("\n")}${more}`;
         for (const m of plan) {
           if (m.caseOnly) {
             const tmp = `${m.from}.ds-rename-${process.pid}`;
-            await fs2.rename(m.from, tmp);
-            await fs2.rename(tmp, m.to);
+            await fs3.rename(m.from, tmp);
+            await fs3.rename(tmp, m.to);
           } else await moveAnywhere(m.from, m.to);
           const item = { path: m.from, to: m.to };
           await journal.stamp(item, m.to);
@@ -562,12 +685,12 @@ ${page.join("\n")}${more}`;
       for (const p of paths) {
         const real = await requireWritable(p, cfg);
         await refuseRoot(real, cfg);
-        if (!await fs2.lstat(real).catch(() => null)) throw await missing(real, cfg);
+        if (!await fs3.lstat(real).catch(() => null)) throw await missing(real, cfg);
         reals.push(real);
       }
       if (cfg.askBeforeDelete) {
         const sample = reals.slice(0, 3).map(pretty).join(", ") + (reals.length > 3 ? ", \u2026" : "");
-        const ok = await confirm(server, t().del(reals.length, sample, cfg.keepHistoryDays));
+        const ok = await confirm(server, t().del(reals.length, sample, cfg.keepHistoryDays), "delete");
         if (!ok) throw new Declined("The user did not allow deleting.");
       }
       const id = journal.newId();
@@ -590,7 +713,7 @@ ${page.join("\n")}${more}`;
     { annotations: { readOnlyHint: true, openWorldHint: false }, title: "File details", description: "Size, dates and type of a file or folder.", inputSchema: { path: external_exports.string() } },
     async ({ path: p }) => run("file_info", `info ${p}`, async () => {
       const real = await requireReadable(p, cfg);
-      const st = await fs2.stat(real);
+      const st = await fs3.stat(real);
       return [`${pretty(real)}`, `type: ${st.isDirectory() ? "folder" : "file"}`, `size: ${human(st.size)}`, `modified: ${st.mtime.toISOString()}`, `created: ${st.birthtime.toISOString()}`].join("\n");
     })
   );
@@ -609,14 +732,14 @@ ${page.join("\n")}${more}`;
       let scanned = 0;
       const walk = async (dir) => {
         let total2 = 0;
-        const ents = await fs2.readdir(dir, { withFileTypes: true }).catch(() => []);
+        const ents = await fs3.readdir(dir, { withFileTypes: true }).catch(() => []);
         for (const e of ents) {
           if (scanned++ > 2e5) break;
-          const full = path.join(dir, e.name);
+          const full = path2.join(dir, e.name);
           if (e.isSymbolicLink()) continue;
           if (e.isDirectory()) total2 += await walk(full);
           else {
-            const st = await fs2.stat(full).catch(() => null);
+            const st = await fs3.stat(full).catch(() => null);
             if (st) {
               if (!isHiddenName(e.name)) files.push([full, st.size]);
               total2 += st.size;
@@ -627,13 +750,13 @@ ${page.join("\n")}${more}`;
         return total2;
       };
       const total = await walk(root);
-      const topDirs = [...dirs].filter(([d]) => d !== root && path.dirname(d) === root).sort((a, b) => b[1] - a[1]).slice(0, top);
+      const topDirs = [...dirs].filter(([d]) => d !== root && path2.dirname(d) === root).sort((a, b) => b[1] - a[1]).slice(0, top);
       const topFiles = files.sort((a, b) => b[1] - a[1]).slice(0, top);
       return [
         `${pretty(root)}: ${human(total)} in ${files.length} files${scanned > 2e5 ? " (partial scan)" : ""}`,
         "",
         "Biggest sub-folders:",
-        ...topDirs.map(([d, s]) => `  ${human(s).padStart(8)}  ${path.basename(d)}`),
+        ...topDirs.map(([d, s]) => `  ${human(s).padStart(8)}  ${path2.basename(d)}`),
         "",
         "Biggest files:",
         ...topFiles.map(([f, s]) => `  ${human(s).padStart(8)}  ${pretty(f)}`)
@@ -653,12 +776,12 @@ ${page.join("\n")}${more}`;
       const bySize = /* @__PURE__ */ new Map();
       let n = 0;
       const walk = async (dir) => {
-        for (const e of await fs2.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+        for (const e of await fs3.readdir(dir, { withFileTypes: true }).catch(() => [])) {
           if (n++ > 5e4 || isHiddenName(e.name) || e.isSymbolicLink()) continue;
-          const full = path.join(dir, e.name);
+          const full = path2.join(dir, e.name);
           if (e.isDirectory()) await walk(full);
           else {
-            const st = await fs2.stat(full).catch(() => null);
+            const st = await fs3.stat(full).catch(() => null);
             if (st && st.size >= min_size_kb * 1024) bySize.set(st.size, [...bySize.get(st.size) ?? [], full]);
           }
         }
@@ -685,8 +808,8 @@ ${page.join("\n")}${more}`;
 
 // src/tools/search.ts
 import { spawn } from "node:child_process";
-import path2 from "node:path";
-import fs3 from "node:fs/promises";
+import path3 from "node:path";
+import fs4 from "node:fs/promises";
 async function rgBinary() {
   try {
     return (await import("@vscode/ripgrep")).rgPath;
@@ -704,7 +827,7 @@ async function walkSearch(root, content, maxBytes) {
     const rel = stack.pop();
     let entries;
     try {
-      entries = await fs3.readdir(path2.join(root, rel), { withFileTypes: true });
+      entries = await fs4.readdir(path3.join(root, rel), { withFileTypes: true });
     } catch {
       continue;
     }
@@ -723,9 +846,9 @@ async function walkSearch(root, content, maxBytes) {
       }
       let buf;
       try {
-        const st = await fs3.stat(path2.join(root, r));
+        const st = await fs4.stat(path3.join(root, r));
         if (st.size > 1e7) continue;
-        buf = await fs3.readFile(path2.join(root, r));
+        buf = await fs4.readFile(path3.join(root, r));
       } catch {
         continue;
       }
@@ -797,7 +920,7 @@ function registerSearchTools(ctx) {
         const glob = /[*?]/.test(q) ? new RegExp(`^${q.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`) : null;
         const hits = found2.text.split("\n").filter((l) => {
           if (!l) return false;
-          const name = path2.basename(l.replace(/\\/g, "/")).normalize("NFC").toLowerCase();
+          const name = path3.basename(l.replace(/\\/g, "/")).normalize("NFC").toLowerCase();
           return glob ? glob.test(name) : name.includes(q);
         });
         if (!hits.length) return `No file names ${glob ? "matching" : "containing"} "${query}" in ${pretty(root)}${note(found2.partial)}.`;
