@@ -1,6 +1,6 @@
 ---
 name: desktop-steward
-description: Work with files and paperwork on the user's computer through Desktop Steward. Use when the user asks to tidy or sort a folder, find duplicate photos, free disk space, find documents by topic, fill in or sign a PDF, combine or split PDF pages, read a bank statement, turn receipts into a spreadsheet, find bills, subscriptions or deadlines, check a message or link for scams, save email attachments, summarise or sort the inbox (spam to junk, bills or newsletters into folders), put meeting invitations into the calendar, unsubscribe from newsletters, or undo a file change.
+description: Work with files and paperwork on the user's computer through Desktop Steward. Use when the user asks to tidy or sort a folder, find duplicate photos, free disk space, find documents by topic, fill in or sign a PDF, combine or split PDF pages, read a bank statement, turn receipts into a spreadsheet, write a Word document or a PowerPoint presentation with charts and photos from the computer, add charts to a spreadsheet, find bills, subscriptions or deadlines, check a message or link for scams, save email attachments, summarise or sort the inbox (spam to junk, bills or newsletters into folders), put meeting invitations into the calendar, unsubscribe from newsletters, or undo a file change.
 ---
 
 Desktop Steward connects you to the Desktop Steward app on the user's computer. Work this way:
