@@ -5,6 +5,9 @@ import { z } from "zod";
 import { requireReadable, requireWritable, pretty, PolicyError, isHiddenName, missing } from "../policy/paths.js";
 import { confirm } from "../policy/approvals.js";
 import { t } from "../policy/i18n.js";
+
+/** How long a folder scan may run before it answers with what it has (chat apps give up on a call after about a minute). */
+export const SCAN_BUDGET_MS = 35_000;
 import { run, text, human, Declined, setMissingExplainer, readScan, extraReaders, readFileTool, type Ctx, type ToolResult } from "./shared.js";
 
 const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
@@ -72,6 +75,9 @@ export function registerFileTools(ctx: Ctx): void {
     async ({ path: p, depth }) =>
       run("list_folder", `list ${p}`, async () => {
         const root = await requireReadable(p, cfg);
+        const rs = await fs.stat(root).catch(() => null);
+        // Given a file instead of a folder: show that file, not an error.
+        if (rs?.isFile()) return `${pretty(root)} is a file, not a folder: ${human(rs.size)}, changed ${rs.mtime.toISOString().slice(0, 10)}. Use read_file to read it, or list_folder on ${pretty(path.dirname(root))}.`;
         const lines: string[] = [];
         let count = 0;
         const walk = async (dir: string, level: number) => {
@@ -361,14 +367,20 @@ export function registerFileTools(ctx: Ctx): void {
     async ({ path: p, top }) =>
       run("disk_usage", `disk usage ${p}`, async () => {
         const root = await requireReadable(p, cfg);
+        const rs = await fs.stat(root).catch(() => null);
+        if (rs?.isFile()) return `${pretty(root)} is a file of ${human(rs.size)}. Use disk_usage on ${pretty(path.dirname(root))} to see what else takes space there.`;
         const files: Array<[string, number]> = [];
         const dirs = new Map<string, number>();
         let scanned = 0;
+        // Answer within ~35 s (chat apps give up after about a minute): a huge folder gets a partial scan, not a timeout.
+        const deadline = Date.now() + SCAN_BUDGET_MS;
+        let late = false;
         const walk = async (dir: string): Promise<number> => {
           let total = 0;
           const ents = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
           for (const e of ents) {
             if (scanned++ > 200_000) break;
+            if (Date.now() > deadline) { late = true; break; }
             const full = path.join(dir, e.name);
             if (e.isSymbolicLink()) continue;
             if (e.isDirectory()) total += await walk(full);
@@ -384,7 +396,7 @@ export function registerFileTools(ctx: Ctx): void {
         const topDirs = [...dirs].filter(([d]) => d !== root && path.dirname(d) === root).sort((a, b) => b[1] - a[1]).slice(0, top);
         const topFiles = files.sort((a, b) => b[1] - a[1]).slice(0, top);
         return [
-          `${pretty(root)}: ${human(total)} in ${files.length} files${scanned > 200_000 ? " (partial scan)" : ""}`,
+          `${pretty(root)}: ${human(total)} in ${files.length} files${late ? " (partial: the folder is too big to scan in time; run disk_usage on its biggest sub-folders for exact numbers)" : scanned > 200_000 ? " (partial scan)" : ""}`,
           "", "Biggest sub-folders:", ...topDirs.map(([d, s]) => `  ${human(s).padStart(8)}  ${path.basename(d)}`),
           "", "Biggest files:", ...topFiles.map(([f, s]) => `  ${human(s).padStart(8)}  ${pretty(f)}`),
         ].join("\n");
@@ -401,10 +413,16 @@ export function registerFileTools(ctx: Ctx): void {
     async ({ path: p, min_size_kb }) =>
       run("find_duplicates", `duplicates in ${p}`, async () => {
         const root = await requireReadable(p, cfg);
+        const rs = await fs.stat(root).catch(() => null);
+        if (rs?.isFile()) return `${pretty(root)} is a file. Use find_duplicates on a folder, such as ${pretty(path.dirname(root))}.`;
         const bySize = new Map<number, string[]>();
         let n = 0;
+        // Answer within ~40 s: listing gets 15 s, comparing contents the rest; the biggest candidates are compared first.
+        const start = Date.now();
+        let late = false;
         const walk = async (dir: string) => {
           for (const e of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+            if (Date.now() - start > 15_000) { late = true; return; }
             if (n++ > 50_000 || isHiddenName(e.name) || e.isSymbolicLink()) continue;
             const full = path.join(dir, e.name);
             if (e.isDirectory()) await walk(full);
@@ -416,8 +434,10 @@ export function registerFileTools(ctx: Ctx): void {
         };
         await walk(root);
         const groups: Array<{ size: number; files: string[] }> = [];
-        for (const [size, files] of bySize) {
-          if (files.length < 2) continue;
+        const cands = [...bySize].filter(([, f]) => f.length > 1).sort((a, b) => b[0] * (b[1].length - 1) - a[0] * (a[1].length - 1));
+        let unchecked = 0;
+        for (const [size, files] of cands) {
+          if (Date.now() - start > SCAN_BUDGET_MS) { late = true; unchecked++; continue; }
           const byHash = new Map<string, string[]>();
           for (const f of files) {
             if (size > 2 * 1024 * 1024 * 1024) continue;
@@ -427,9 +447,10 @@ export function registerFileTools(ctx: Ctx): void {
           for (const g of byHash.values()) if (g.length > 1) groups.push({ size, files: g });
         }
         groups.sort((a, b) => b.size * (b.files.length - 1) - a.size * (a.files.length - 1));
-        if (!groups.length) return `No duplicates found in ${pretty(root)}.`;
+        const partial = late ? `\n\n(Partial: ${pretty(root)} is too big to check fully in time${unchecked ? `; ${unchecked} smaller group(s) of same-size files were not compared` : ""}. Run find_duplicates on its sub-folders, or with a larger min_size_kb, to check the rest.)` : "";
+        if (!groups.length) return `No duplicates found in ${pretty(root)}.${partial}`;
         const wasted = groups.reduce((s, g) => s + g.size * (g.files.length - 1), 0);
-        return [`${groups.length} duplicate group(s) in ${pretty(root)}, ${human(wasted)} could be freed:`, ...groups.slice(0, 50).flatMap((g) => ["", `${human(g.size)} × ${g.files.length}:`, ...g.files.map((f) => `  ${pretty(f)}`)])].join("\n");
+        return [`${groups.length} duplicate group(s) in ${pretty(root)}, ${human(wasted)} could be freed:`, ...groups.slice(0, 50).flatMap((g) => ["", `${human(g.size)} × ${g.files.length}:`, ...g.files.map((f) => `  ${pretty(f)}`)])].join("\n") + partial;
       }),
   );
 }

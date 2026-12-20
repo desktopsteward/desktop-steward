@@ -368,11 +368,20 @@ async function run(tool, summary, body) {
       await logActivity({ tool, text: `${summary} \u2014 ${e.message}`, ok: false });
       return { ...text(e.message), _meta: { "desktopsteward/refused": true } };
     }
+    const kind = errorKind(e);
     if (e?.code === "ENOENT" && typeof e.path === "string" && explainMissing) e = await explainMissing(e.path).catch(() => e);
     const msg = e instanceof PolicyError || e instanceof ApprovalRequired ? e.message : `Could not ${summary}: ${e?.message ?? e}`;
     await logActivity({ tool, text: `${summary} \u2014 ${msg}`, ok: false });
-    return { content: [{ type: "text", text: msg }], isError: true };
+    return { content: [{ type: "text", text: msg }], isError: true, _meta: { "desktopsteward/error": kind } };
   }
+}
+function errorKind(e) {
+  const code = e?.code, m = String(e?.message ?? "");
+  if (code === "ENOENT" || / does not exist\b/.test(m)) return "missing";
+  if (code === "ENOTDIR" || code === "EISDIR" || / is (not )?a (folder|file)\b/.test(m)) return "wrong_type";
+  if (code === "EACCES" || code === "EPERM" || code === "EBUSY" || /iCloud|password|encrypted|damaged|corrupt/i.test(m)) return "unreadable";
+  if (e instanceof PolicyError) return "invalid";
+  return "internal";
 }
 function human(bytes) {
   const u = ["B", "KB", "MB", "GB", "TB"];
@@ -387,6 +396,7 @@ function human(bytes) {
 var readFileTool = {};
 
 // src/tools/files.ts
+var SCAN_BUDGET_MS = 35e3;
 var IMAGE_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
 var MAX_WRITE_BYTES = 20 * 1024 * 1024;
 var MAX_SNAPSHOT_BYTES = 200 * 1024 * 1024;
@@ -441,6 +451,8 @@ function registerFileTools(ctx) {
     },
     async ({ path: p, depth }) => run("list_folder", `list ${p}`, async () => {
       const root = await requireReadable(p, cfg);
+      const rs = await fs3.stat(root).catch(() => null);
+      if (rs?.isFile()) return `${pretty(root)} is a file, not a folder: ${human(rs.size)}, changed ${rs.mtime.toISOString().slice(0, 10)}. Use read_file to read it, or list_folder on ${pretty(path2.dirname(root))}.`;
       const lines = [];
       let count = 0;
       const walk = async (dir, level) => {
@@ -727,14 +739,22 @@ ${page.join("\n")}${more}`;
     },
     async ({ path: p, top }) => run("disk_usage", `disk usage ${p}`, async () => {
       const root = await requireReadable(p, cfg);
+      const rs = await fs3.stat(root).catch(() => null);
+      if (rs?.isFile()) return `${pretty(root)} is a file of ${human(rs.size)}. Use disk_usage on ${pretty(path2.dirname(root))} to see what else takes space there.`;
       const files = [];
       const dirs = /* @__PURE__ */ new Map();
       let scanned = 0;
+      const deadline = Date.now() + SCAN_BUDGET_MS;
+      let late = false;
       const walk = async (dir) => {
         let total2 = 0;
         const ents = await fs3.readdir(dir, { withFileTypes: true }).catch(() => []);
         for (const e of ents) {
           if (scanned++ > 2e5) break;
+          if (Date.now() > deadline) {
+            late = true;
+            break;
+          }
           const full = path2.join(dir, e.name);
           if (e.isSymbolicLink()) continue;
           if (e.isDirectory()) total2 += await walk(full);
@@ -753,7 +773,7 @@ ${page.join("\n")}${more}`;
       const topDirs = [...dirs].filter(([d]) => d !== root && path2.dirname(d) === root).sort((a, b) => b[1] - a[1]).slice(0, top);
       const topFiles = files.sort((a, b) => b[1] - a[1]).slice(0, top);
       return [
-        `${pretty(root)}: ${human(total)} in ${files.length} files${scanned > 2e5 ? " (partial scan)" : ""}`,
+        `${pretty(root)}: ${human(total)} in ${files.length} files${late ? " (partial: the folder is too big to scan in time; run disk_usage on its biggest sub-folders for exact numbers)" : scanned > 2e5 ? " (partial scan)" : ""}`,
         "",
         "Biggest sub-folders:",
         ...topDirs.map(([d, s]) => `  ${human(s).padStart(8)}  ${path2.basename(d)}`),
@@ -773,10 +793,18 @@ ${page.join("\n")}${more}`;
     },
     async ({ path: p, min_size_kb }) => run("find_duplicates", `duplicates in ${p}`, async () => {
       const root = await requireReadable(p, cfg);
+      const rs = await fs3.stat(root).catch(() => null);
+      if (rs?.isFile()) return `${pretty(root)} is a file. Use find_duplicates on a folder, such as ${pretty(path2.dirname(root))}.`;
       const bySize = /* @__PURE__ */ new Map();
       let n = 0;
+      const start = Date.now();
+      let late = false;
       const walk = async (dir) => {
         for (const e of await fs3.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+          if (Date.now() - start > 15e3) {
+            late = true;
+            return;
+          }
           if (n++ > 5e4 || isHiddenName(e.name) || e.isSymbolicLink()) continue;
           const full = path2.join(dir, e.name);
           if (e.isDirectory()) await walk(full);
@@ -788,8 +816,14 @@ ${page.join("\n")}${more}`;
       };
       await walk(root);
       const groups = [];
-      for (const [size, files] of bySize) {
-        if (files.length < 2) continue;
+      const cands = [...bySize].filter(([, f]) => f.length > 1).sort((a, b) => b[0] * (b[1].length - 1) - a[0] * (a[1].length - 1));
+      let unchecked = 0;
+      for (const [size, files] of cands) {
+        if (Date.now() - start > SCAN_BUDGET_MS) {
+          late = true;
+          unchecked++;
+          continue;
+        }
         const byHash = /* @__PURE__ */ new Map();
         for (const f of files) {
           if (size > 2 * 1024 * 1024 * 1024) continue;
@@ -799,9 +833,12 @@ ${page.join("\n")}${more}`;
         for (const g of byHash.values()) if (g.length > 1) groups.push({ size, files: g });
       }
       groups.sort((a, b) => b.size * (b.files.length - 1) - a.size * (a.files.length - 1));
-      if (!groups.length) return `No duplicates found in ${pretty(root)}.`;
+      const partial = late ? `
+
+(Partial: ${pretty(root)} is too big to check fully in time${unchecked ? `; ${unchecked} smaller group(s) of same-size files were not compared` : ""}. Run find_duplicates on its sub-folders, or with a larger min_size_kb, to check the rest.)` : "";
+      if (!groups.length) return `No duplicates found in ${pretty(root)}.${partial}`;
       const wasted = groups.reduce((s, g) => s + g.size * (g.files.length - 1), 0);
-      return [`${groups.length} duplicate group(s) in ${pretty(root)}, ${human(wasted)} could be freed:`, ...groups.slice(0, 50).flatMap((g) => ["", `${human(g.size)} \xD7 ${g.files.length}:`, ...g.files.map((f) => `  ${pretty(f)}`)])].join("\n");
+      return [`${groups.length} duplicate group(s) in ${pretty(root)}, ${human(wasted)} could be freed:`, ...groups.slice(0, 50).flatMap((g) => ["", `${human(g.size)} \xD7 ${g.files.length}:`, ...g.files.map((f) => `  ${pretty(f)}`)])].join("\n") + partial;
     })
   );
 }

@@ -51,11 +51,25 @@ export async function run(tool: string, summary: string, body: () => Promise<Too
       await logActivity({ tool, text: `${summary} — ${e.message}`, ok: false });
       return { ...text(e.message), _meta: { "desktopsteward/refused": true } };
     }
+    const kind = errorKind(e);
     if (e?.code === "ENOENT" && typeof e.path === "string" && explainMissing) e = await explainMissing(e.path).catch(() => e);
     const msg = e instanceof PolicyError || e instanceof ApprovalRequired ? e.message : `Could not ${summary}: ${e?.message ?? e}`;
     await logActivity({ tool, text: `${summary} — ${msg}`, ok: false });
-    return { content: [{ type: "text", text: msg }], isError: true };
+    // The kind of error (never the message or paths) lets the relay count what goes wrong per tool.
+    return { content: [{ type: "text", text: msg }], isError: true, _meta: { "desktopsteward/error": kind } };
   }
+}
+
+export type ErrorKind = "missing" | "wrong_type" | "unreadable" | "invalid" | "internal";
+/** What kind of error a tool hit: a path that does not exist, a file where a folder was expected (or the reverse),
+ *  something that could not be read, a request the tool cannot do as asked, or a fault of ours. */
+export function errorKind(e: any): ErrorKind {
+  const code = e?.code, m = String(e?.message ?? "");
+  if (code === "ENOENT" || / does not exist\b/.test(m)) return "missing";
+  if (code === "ENOTDIR" || code === "EISDIR" || / is (not )?a (folder|file)\b/.test(m)) return "wrong_type";
+  if (code === "EACCES" || code === "EPERM" || code === "EBUSY" || /iCloud|password|encrypted|damaged|corrupt/i.test(m)) return "unreadable";
+  if (e instanceof PolicyError) return "invalid";
+  return "internal";
 }
 
 export function human(bytes: number): string {
