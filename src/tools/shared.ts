@@ -4,6 +4,9 @@ import type { Journal } from "../journal/journal.js";
 import { PolicyError, RuleRefusal } from "../policy/paths.js";
 import { ApprovalRequired, Declined, takePendingHint } from "../policy/approvals.js";
 import { logActivity } from "../activity/log.js";
+import { VERSION } from "../version.js";
+import { readFileSync } from "node:fs";
+import { SourceMap } from "node:module";
 
 export interface Ctx { server: McpServer; cfg: Config; journal: Journal }
 
@@ -51,12 +54,12 @@ export async function run(tool: string, summary: string, body: () => Promise<Too
       await logActivity({ tool, text: `${summary} — ${e.message}`, ok: false });
       return { ...text(e.message), _meta: { "desktopsteward/refused": true } };
     }
-    const kind = errorKind(e);
+    const kind = errorKind(e), at = errorAt(e), code = errorCode(e);
     if (e?.code === "ENOENT" && typeof e.path === "string" && explainMissing) e = await explainMissing(e.path).catch(() => e);
     const msg = e instanceof PolicyError || e instanceof ApprovalRequired ? e.message : `Could not ${summary}: ${e?.message ?? e}`;
     await logActivity({ tool, text: `${summary} — ${msg}`, ok: false });
     // The kind of error (never the message or paths) lets the relay count what goes wrong per tool.
-    return { content: [{ type: "text", text: msg }], isError: true, _meta: { "desktopsteward/error": kind } };
+    return { content: [{ type: "text", text: msg }], isError: true, _meta: { "desktopsteward/error": kind, "desktopsteward/at": `${at}@${VERSION}`, "desktopsteward/code": code } };
   }
 }
 
@@ -67,9 +70,51 @@ export function errorKind(e: any): ErrorKind {
   const code = e?.code, m = String(e?.message ?? "");
   if (code === "ENOENT" || / does not exist\b/.test(m)) return "missing";
   if (code === "ENOTDIR" || code === "EISDIR" || / is (not )?a (folder|file)\b/.test(m)) return "wrong_type";
-  if (code === "EACCES" || code === "EPERM" || code === "EBUSY" || /iCloud|password|encrypted|damaged|corrupt/i.test(m)) return "unreadable";
+  if (code === "EACCES" || code === "EPERM" || code === "EBUSY" || /iCloud|password|encrypted|damaged|corrupt|could not be read/i.test(m)) return "unreadable";
   if (e instanceof PolicyError) return "invalid";
   return "internal";
+}
+
+/** Where in our code an error was thrown, as "extras/pdfedit.ts:31" (the TypeScript source line, through the .js.map next to
+ *  the built file): the first frame in Desktop Steward's own files, else the library it came from ("pdf-lib").
+ *  Only our file names and line numbers: never paths, arguments or text. */
+export function errorAt(e: any): string {
+  const frames = String(e?.stack ?? "").split("\n").slice(1);
+  for (const f of frames) {
+    // "at fn (file:///…/x.js:1:2)", "at async file:///…/x.js:1:2" or "at C:\\…\\x.js:1:2"
+    const where = f.includes("(") ? f.slice(f.lastIndexOf("(") + 1) : f.trim().replace(/^at\s+(async\s+)?/, "");
+    const m = /^(?:file:\/\/)?(.*?):(\d+):(\d+)\)?\s*$/.exec(where);
+    if (!m || /node_modules|node:|internal\//.test(m[1])) continue;
+    let file = m[1], line = Number(m[2]);
+    const src = sourceLine(file, line, Number(m[3]));
+    if (src) [file, line] = src;
+    const parts = file.split(/[\\/]/);
+    const i = Math.max(parts.lastIndexOf("dist"), parts.lastIndexOf("src"));
+    const rel = (i >= 0 ? parts.slice(i + 1) : parts.slice(-1)).join("/");
+    if (/^[A-Za-z0-9_.\-/]{1,60}$/.test(rel)) return `${rel}:${line}`;
+  }
+  for (const f of frames) {
+    const m = /node_modules[\\/]((?:@[\w.-]+[\\/])?[\w.-]+)/.exec(f);
+    if (m) return m[1].replace(/\\/g, "/").slice(0, 60);
+  }
+  return "unknown";
+}
+const maps = new Map<string, SourceMap | null>();
+function sourceLine(jsFile: string, line: number, col: number): [string, number] | null {
+  try {
+    let map = maps.get(jsFile);
+    if (map === undefined) {
+      try { map = new SourceMap(JSON.parse(readFileSync(`${decodeURIComponent(jsFile).replace(/^\/([A-Za-z]:)/, "$1")}.map`, "utf8")  /* file URLs: %20, /C:/ */)); } catch { map = null; }
+      maps.set(jsFile, map);
+    }
+    const hit = map?.findEntry(line - 1, col - 1) as { originalSource?: string; originalLine?: number } | undefined;
+    return hit?.originalSource && hit.originalLine !== undefined ? [hit.originalSource, hit.originalLine + 1] : null;
+  } catch { return null; }
+}
+/** The error's class or system code (ENOENT, TypeError, PolicyError…), never its message. */
+export function errorCode(e: any): string {
+  const c = typeof e?.code === "string" && /^[A-Z0-9_]{2,30}$/.test(e.code) ? e.code : e?.constructor?.name ?? typeof e;
+  return /^[A-Za-z0-9_]{1,40}$/.test(c) ? c : "Error";
 }
 
 export function human(bytes: number): string {
