@@ -32,9 +32,15 @@ async function offerAlways(kind: Kind | undefined, ok: boolean): Promise<boolean
   return ok;
 }
 
+let asking = 0;
+/** True while a confirmation window is waiting for the user (the remote session uses it to explain a slow answer). */
+export const isAsking = (): boolean => asking > 0;
+
 export async function confirm(server: McpServer, question: string, kind?: Kind): Promise<boolean> {
   skipHint = false;
-  const ok = await ask(server, question, kind);
+  asking++;
+  let ok: boolean;
+  try { ok = await ask(server, question, kind); } finally { asking--; }
   return skipHint ? ok : offerAlways(kind, ok);
 }
 

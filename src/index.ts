@@ -10,9 +10,10 @@ import { registerPrompts } from "./prompts.js";
 import { registerExtras } from "./extras/index.js";
 
 import { VERSION } from "./version.js";
+import { guardCalls } from "./tools/guard.js";
 
 /** Builds a fully registered MCP server. Used for the stdio session and, separately, for a remote session. */
-export function createServer(cfg: Awaited<ReturnType<typeof loadConfig>>, journal: Journal, version = VERSION): McpServer {
+export function createServer(cfg: Awaited<ReturnType<typeof loadConfig>>, journal: Journal, version = VERSION, opts: { budgetMs?: number } = {}): McpServer {
   const server = new McpServer(
     { name: "desktop-steward", version },
     {
@@ -41,6 +42,7 @@ export function createServer(cfg: Awaited<ReturnType<typeof loadConfig>>, journa
   registerSearchTools(ctx);
   registerHistoryTools(ctx);
   registerPrompts(ctx);
+  guardCalls(server, opts);
   return server;
 }
 

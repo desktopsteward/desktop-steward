@@ -237,9 +237,17 @@ async function offerAlways(kind, ok) {
   hint = NO_BUTTON.has(kind) ? `Tip to pass on to the user once, briefly and only as an offer: the computer asked them to confirm this in a window. If they would like the AI to do ${label} without that window (for example when writing from a phone), they can turn it on in the Desktop Steward panel on the computer, under \u201CAllow without asking\u201D; it cannot be undone, so only if they are sure.` : `Tip to pass on to the user once, briefly and only as an offer: the computer asked them to confirm this in a window. If they would like the AI to do ${label} without that window (for example when writing from a phone, with nobody at the computer to click), they can press \u201C${t().always}\u201D in that window next time, or turn it on in the Desktop Steward panel on the computer under \u201CAllow without asking\u201D. Everything stays within their folder rules and can be undone.`;
   return ok;
 }
+var asking = 0;
+var isAsking = () => asking > 0;
 async function confirm(server, question, kind) {
   skipHint = false;
-  const ok = await ask(server, question, kind);
+  asking++;
+  let ok;
+  try {
+    ok = await ask(server, question, kind);
+  } finally {
+    asking--;
+  }
   return skipHint ? ok : offerAlways(kind, ok);
 }
 async function ask(server, question, kind) {
@@ -337,7 +345,7 @@ async function recentActivity(limit = 30) {
 }
 
 // src/version.ts
-var VERSION = "0.3.17";
+var VERSION = "0.3.18";
 
 // src/tools/shared.ts
 import { readFileSync } from "node:fs";
@@ -672,7 +680,7 @@ ${page.join("\n")}${more}`;
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       title: "Move or rename files",
       description: `Moves or renames files and folders. Never overwrites. Moving more than ${cfg.confirmThreshold} items asks the user first. Every move can be undone.`,
-      inputSchema: { moves: external_exports.array(external_exports.object({ from: external_exports.string(), to: external_exports.string() })).min(1).max(cfg.maxFilesPerOperation) }
+      inputSchema: { moves: external_exports.array(external_exports.object({ from: external_exports.string(), to: external_exports.string() })).min(1).max(cfg.maxFilesPerOperation, { message: `At most ${cfg.maxFilesPerOperation} items in one call: do the first ${cfg.maxFilesPerOperation}, then call again with the rest` }) }
     },
     async ({ moves }) => run("move_files", `move ${moves.length} item(s)`, async () => {
       const plan = [];
@@ -740,15 +748,22 @@ ${page.join("\n")}${more}`;
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       title: "Delete files",
       description: "Deletes files or folders. Always asks the user first. Nothing is lost right away: deleted items are kept for a week and can be brought back with undo.",
-      inputSchema: { paths: external_exports.array(external_exports.string()).min(1).max(cfg.maxFilesPerOperation) }
+      inputSchema: { paths: external_exports.array(external_exports.string()).min(1).max(cfg.maxFilesPerOperation, { message: `At most ${cfg.maxFilesPerOperation} items in one call: do the first ${cfg.maxFilesPerOperation}, then call again with the rest` }) }
     },
     async ({ paths }) => run("delete_files", `delete ${paths.length} item(s)`, async () => {
-      const reals = [];
+      const reals = [], gone = [];
       for (const p of paths) {
         const real = await requireWritable(p, cfg);
         await refuseRoot(real, cfg);
-        if (!await fs3.lstat(real).catch(() => null)) throw await missing(real, cfg);
-        reals.push(real);
+        if (!await fs3.lstat(real).catch(() => null)) {
+          gone.push(real);
+          continue;
+        }
+        if (!reals.includes(real)) reals.push(real);
+      }
+      if (!reals.length) {
+        if (gone.length === 1) throw await missing(gone[0], cfg);
+        return `Nothing to delete: none of the ${gone.length} items exist any more (already deleted or moved).`;
       }
       if (cfg.askBeforeDelete) {
         const sample = reals.slice(0, 3).map(pretty).join(", ") + (reals.length > 3 ? ", \u2026" : "");
@@ -757,17 +772,20 @@ ${page.join("\n")}${more}`;
       }
       const id = journal.newId();
       const items = [];
-      try {
-        for (const r of reals) {
-          const trash = await journal.toTrash(id, r);
-          items.push({ path: r, trash });
+      const failed = [];
+      for (const r of reals) {
+        try {
+          items.push({ path: r, trash: await journal.toTrash(id, r) });
+        } catch (e) {
+          failed.push({ path: r, why: e?.code === "EBUSY" || e?.code === "EPERM" || e?.code === "EACCES" ? "it is open in another program or locked" : String(e?.message ?? e).slice(0, 200) });
         }
-      } catch (e) {
-        if (items.length) await journal.record({ id, action: "delete", summary: `Deleted ${items.length} item(s) (stopped early)`, items });
-        throw new PolicyError(`Deleted ${items.length} of ${reals.length} item(s), then ${pretty(reals[items.length])} could not be deleted: ${e?.message ?? e}.${items.length ? ` The ${items.length} deleted item(s) can be brought back (undo id ${id}).` : ""}`);
       }
-      await journal.record({ id, action: "delete", summary: `Deleted ${items.length} item(s)`, items });
-      return `Deleted ${items.length} item(s). They are kept for ${cfg.keepHistoryDays} days. Undo id: ${id}`;
+      if (!items.length) throw new PolicyError(`Nothing was deleted: ${failed.slice(0, 5).map((f) => `${pretty(f.path)} (${f.why})`).join("; ")}${failed.length > 5 ? `; and ${failed.length - 5} more` : ""}. Close the program using them and try again.`);
+      await journal.record({ id, action: "delete", summary: `Deleted ${items.length} item(s)${failed.length ? ` (${failed.length} could not be deleted)` : ""}`, items });
+      const lines = [`Deleted ${items.length} item(s). They are kept for ${cfg.keepHistoryDays} days. Undo id: ${id}`];
+      if (failed.length) lines.push(`Not deleted (${failed.length}): ${failed.slice(0, 10).map((f) => `${pretty(f.path)} (${f.why})`).join("; ")}${failed.length > 10 ? `; and ${failed.length - 10} more` : ""}.`);
+      if (gone.length) lines.push(`Already gone (${gone.length}, nothing to do): ${gone.slice(0, 10).map(pretty).join(", ")}${gone.length > 10 ? ", \u2026" : ""}.`);
+      return lines.join("\n");
     })
   );
   server.registerTool(
@@ -1084,8 +1102,50 @@ function registerPrompts({ server }) {
 function registerExtras(_ctx) {
 }
 
+// src/tools/guard.ts
+function guardCalls(server, opts = {}) {
+  const handlers = server.server._requestHandlers;
+  const orig = handlers?.get("tools/call");
+  if (!orig) return;
+  handlers.set("tools/call", async (req, extra) => {
+    const name = req?.params?.name ?? "";
+    const work = Promise.resolve(orig(req, extra)).then((r) => tagInvalid(server, name, req?.params?.arguments, r));
+    if (!opts.budgetMs) return work;
+    let timer;
+    const late = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(lateAnswer(name)), opts.budgetMs);
+    });
+    try {
+      return await Promise.race([work, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+}
+async function tagInvalid(server, name, args, r) {
+  const text2 = r?.content?.[0]?.text ?? "";
+  if (!r?.isError || r._meta || !/^(MCP error -32602: )?(Input validation error|Invalid arguments)/.test(text2)) return r;
+  let param = "args", code = "InputValidation";
+  try {
+    const schema = server._registeredTools?.[name]?.inputSchema;
+    const res = schema?.safeParseAsync ? await schema.safeParseAsync(args ?? {}) : void 0;
+    const issue = res && !res.success ? res.error?.issues?.[0] : void 0;
+    if (issue) {
+      const top = issue.path?.find((x) => typeof x === "string");
+      if (top && /^[A-Za-z0-9_]{1,40}$/.test(top)) param = `args.${top}`;
+      if (typeof issue.code === "string" && /^[a-z_]{1,30}$/.test(issue.code)) code = issue.code;
+    }
+  } catch {
+  }
+  return { ...r, _meta: { "desktopsteward/error": "invalid", "desktopsteward/at": `${param}@${VERSION}`, "desktopsteward/code": code } };
+}
+function lateAnswer(tool) {
+  const text2 = isAsking() ? `A confirmation window is open on the computer and nobody has answered it yet. If the user allows it there, ${tool} will finish on its own; the history tool then shows the result. Tell the user to look at the computer screen, or ask them whether to try again later.` : `${tool} is still working on the computer after almost a minute, so this answer comes before it finishes. This usually means Mail, Calendar or Outlook is slow or busy, or the computer is showing a permission window. Suggest a smaller request (for example fewer days), or trying again in a minute; changes it makes still appear in the history tool.`;
+  return { content: [{ type: "text", text: text2 }], _meta: { "desktopsteward/late": true } };
+}
+
 // src/index.ts
-function createServer(cfg, journal, version = VERSION) {
+function createServer(cfg, journal, version = VERSION, opts = {}) {
   const server = new McpServer(
     { name: "desktop-steward", version },
     {
@@ -1112,6 +1172,7 @@ function createServer(cfg, journal, version = VERSION) {
   registerSearchTools(ctx);
   registerHistoryTools(ctx);
   registerPrompts(ctx);
+  guardCalls(server, opts);
   return server;
 }
 async function main() {

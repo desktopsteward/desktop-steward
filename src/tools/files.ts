@@ -242,7 +242,7 @@ export function registerFileTools(ctx: Ctx): void {
     { annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       title: "Move or rename files",
       description: `Moves or renames files and folders. Never overwrites. Moving more than ${cfg.confirmThreshold} items asks the user first. Every move can be undone.`,
-      inputSchema: { moves: z.array(z.object({ from: z.string(), to: z.string() })).min(1).max(cfg.maxFilesPerOperation) },
+      inputSchema: { moves: z.array(z.object({ from: z.string(), to: z.string() })).min(1).max(cfg.maxFilesPerOperation, { message: `At most ${cfg.maxFilesPerOperation} items in one call: do the first ${cfg.maxFilesPerOperation}, then call again with the rest` }) },
     },
     async ({ moves }) =>
       run("move_files", `move ${moves.length} item(s)`, async () => {
@@ -314,16 +314,21 @@ export function registerFileTools(ctx: Ctx): void {
     { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       title: "Delete files",
       description: "Deletes files or folders. Always asks the user first. Nothing is lost right away: deleted items are kept for a week and can be brought back with undo.",
-      inputSchema: { paths: z.array(z.string()).min(1).max(cfg.maxFilesPerOperation) },
+      inputSchema: { paths: z.array(z.string()).min(1).max(cfg.maxFilesPerOperation, { message: `At most ${cfg.maxFilesPerOperation} items in one call: do the first ${cfg.maxFilesPerOperation}, then call again with the rest` }) },
     },
     async ({ paths }) =>
       run("delete_files", `delete ${paths.length} item(s)`, async () => {
-        const reals: string[] = [];
+        const reals: string[] = [], gone: string[] = [];
         for (const p of paths) {
           const real = await requireWritable(p, cfg);
           await refuseRoot(real, cfg);
-          if (!(await fs.lstat(real).catch(() => null))) throw await missing(real, cfg);
-          reals.push(real);
+          if (!(await fs.lstat(real).catch(() => null))) { gone.push(real); continue; }
+          if (!reals.includes(real)) reals.push(real);
+        }
+        // Nothing left to delete: one missing path is most likely a wrong name, so explain it (with similar names).
+        if (!reals.length) {
+          if (gone.length === 1) throw await missing(gone[0], cfg);
+          return `Nothing to delete: none of the ${gone.length} items exist any more (already deleted or moved).`;
         }
         if (cfg.askBeforeDelete) {
           const sample = reals.slice(0, 3).map(pretty).join(", ") + (reals.length > 3 ? ", …" : "");
@@ -332,17 +337,18 @@ export function registerFileTools(ctx: Ctx): void {
         }
         const id = journal.newId();
         const items: Array<{ path: string; trash: any }> = [];
-        try {
-          for (const r of reals) {
-            const trash = await journal.toTrash(id, r);
-            items.push({ path: r, trash });
-          }
-        } catch (e: any) {
-          if (items.length) await journal.record({ id, action: "delete", summary: `Deleted ${items.length} item(s) (stopped early)`, items });
-          throw new PolicyError(`Deleted ${items.length} of ${reals.length} item(s), then ${pretty(reals[items.length])} could not be deleted: ${e?.message ?? e}.${items.length ? ` The ${items.length} deleted item(s) can be brought back (undo id ${id}).` : ""}`);
+        const failed: Array<{ path: string; why: string }> = [];
+        // One busy or locked item does not stop the rest.
+        for (const r of reals) {
+          try { items.push({ path: r, trash: await journal.toTrash(id, r) }); }
+          catch (e: any) { failed.push({ path: r, why: e?.code === "EBUSY" || e?.code === "EPERM" || e?.code === "EACCES" ? "it is open in another program or locked" : String(e?.message ?? e).slice(0, 200) }); }
         }
-        await journal.record({ id, action: "delete", summary: `Deleted ${items.length} item(s)`, items });
-        return `Deleted ${items.length} item(s). They are kept for ${cfg.keepHistoryDays} days. Undo id: ${id}`;
+        if (!items.length) throw new PolicyError(`Nothing was deleted: ${failed.slice(0, 5).map((f) => `${pretty(f.path)} (${f.why})`).join("; ")}${failed.length > 5 ? `; and ${failed.length - 5} more` : ""}. Close the program using them and try again.`);
+        await journal.record({ id, action: "delete", summary: `Deleted ${items.length} item(s)${failed.length ? ` (${failed.length} could not be deleted)` : ""}`, items });
+        const lines = [`Deleted ${items.length} item(s). They are kept for ${cfg.keepHistoryDays} days. Undo id: ${id}`];
+        if (failed.length) lines.push(`Not deleted (${failed.length}): ${failed.slice(0, 10).map((f) => `${pretty(f.path)} (${f.why})`).join("; ")}${failed.length > 10 ? `; and ${failed.length - 10} more` : ""}.`);
+        if (gone.length) lines.push(`Already gone (${gone.length}, nothing to do): ${gone.slice(0, 10).map(pretty).join(", ")}${gone.length > 10 ? ", …" : ""}.`);
+        return lines.join("\n");
       }),
   );
 
