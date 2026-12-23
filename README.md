@@ -16,6 +16,17 @@ Website and download: https://desktopsteward.com
 
 Read [SECURITY.md](SECURITY.md) for the threat model, including what it does not protect against.
 
+## What it can do in your name
+
+Most tools only read. These change things or reach outside the computer, always within the folders and features you turned on:
+
+- **Delete:** `delete_files` (always asks first; kept a week for `undo`); `write_file` can replace a file (asks first); `mark_email action=junk` moves chosen email to junk (asks first, never deletes email).
+- **Send:** `unsubscribe` sends the newsletter senders you choose their one-click unsubscribe request, or opens their unsubscribe page (asks first). `draft_email` only opens a draft: you press Send. `check_email` and `check_scam` look up the age of domains named in a message (only the domain name is sent).
+- **Change mail and calendar:** `mark_email` moves or flags chosen email and, only with `auto_rule`, adds a mail rule; `calendar` adds events and reminders (asks first, never invites anyone).
+- **Change access:** `remote_access` turns remote access on or off, makes a one-time sign-in code, or signs every app out.
+
+It cannot pay, buy, publish or post anything. Every file change can be undone.
+
 ## Install
 
 - **Claude Desktop:** download the `.mcpb` for your platform from the website and open it; Claude Desktop installs it like a browser extension. Press Save; the defaults are sensible.

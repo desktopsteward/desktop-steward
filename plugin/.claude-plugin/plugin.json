@@ -3,7 +3,7 @@
   "displayName": "Desktop Steward",
   "version": "0.3.18",
   "icon": "./.claude-plugin/icon.png",
-  "description": "Let Claude work with your files safely through the Desktop Steward app on your computer: tidy and find files, fill in and sign PDFs, read bank statements and bills, find deadlines, check messages for scams. Asks before anything risky, every change can be undone. Works with the free Desktop Steward app.",
+  "description": "Let Claude work with your files safely through the Desktop Steward app on your computer: tidy and find files, fill in and sign PDFs, read bank statements and bills, find deadlines, check messages for scams. It can delete files (after a confirmation; kept a week for undo), move emails to junk or folders, and send newsletter unsubscribe requests you choose; it never sends email, pays or publishes. Asks before anything risky, every file change can be undone. Works with the free Desktop Steward app.",
   "author": {
     "name": "ED&EU LTD",
     "url": "https://desktopsteward.com"
