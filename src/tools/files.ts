@@ -288,8 +288,10 @@ export function registerFileTools(ctx: Ctx): void {
         const id = journal.newId();
         const items: Array<{ path: string; to: string }> = [];
         const { moveAnywhere } = await import("../journal/journal.js");
-        try {
-          for (const m of plan) {
+        const failed: Array<{ path: string; why: string; e: any }> = [];
+        // One busy, locked or protected item does not stop the rest; each finished move stays undoable.
+        for (const m of plan) {
+          try {
             if (m.caseOnly) {
               const tmp = `${m.from}.ds-rename-${process.pid}`;
               await fs.rename(m.from, tmp);
@@ -298,13 +300,12 @@ export function registerFileTools(ctx: Ctx): void {
             const item = { path: m.from, to: m.to };
             await journal.stamp(item, m.to);
             items.push(item);
-          }
-        } catch (e: any) {
-          // Keep what already moved undoable, then report where it stopped.
-          if (items.length) await journal.record({ id, action: "move", summary: `Moved ${items.length} item(s) (stopped early)`, items });
-          throw new PolicyError(`Moved ${items.length} of ${plan.length} item(s), then ${pretty(plan[items.length].from)} could not be moved: ${e?.message ?? e}.${items.length ? ` The ${items.length} finished move(s) can be undone (undo id ${id}).` : ""}`);
+          } catch (e: any) { failed.push({ path: m.from, why: whyFailed(e), e }); }
         }
-        await journal.record({ id, action: "move", summary: `Moved ${items.length} item(s)`, items });
+        const list = (f: typeof failed, n: number) => f.slice(0, n).map((x) => `${pretty(x.path)} (${x.why})`).join("; ") + (f.length > n ? `; and ${f.length - n} more` : "");
+        if (!items.length) throw withCode(new PolicyError(`Nothing was moved: ${list(failed, 5)}.`), failed[0]?.e);
+        await journal.record({ id, action: "move", summary: `Moved ${items.length} item(s)${failed.length ? ` (${failed.length} could not be moved)` : ""}`, items });
+        if (failed.length) return `Moved ${items.length} of ${plan.length} item(s). Undo id: ${id}\nNot moved (${failed.length}): ${list(failed, 10)}.`;
         return `Moved ${items.length} item(s). Undo id: ${id}`;
       }),
   );
@@ -337,13 +338,13 @@ export function registerFileTools(ctx: Ctx): void {
         }
         const id = journal.newId();
         const items: Array<{ path: string; trash: any }> = [];
-        const failed: Array<{ path: string; why: string }> = [];
+        const failed: Array<{ path: string; why: string; e: any }> = [];
         // One busy or locked item does not stop the rest.
         for (const r of reals) {
           try { items.push({ path: r, trash: await journal.toTrash(id, r) }); }
-          catch (e: any) { failed.push({ path: r, why: e?.code === "EBUSY" || e?.code === "EPERM" || e?.code === "EACCES" ? "it is open in another program or locked" : String(e?.message ?? e).slice(0, 200) }); }
+          catch (e: any) { failed.push({ path: r, why: whyFailed(e), e }); }
         }
-        if (!items.length) throw new PolicyError(`Nothing was deleted: ${failed.slice(0, 5).map((f) => `${pretty(f.path)} (${f.why})`).join("; ")}${failed.length > 5 ? `; and ${failed.length - 5} more` : ""}. Close the program using them and try again.`);
+        if (!items.length) throw withCode(new PolicyError(`Nothing was deleted: ${failed.slice(0, 5).map((f) => `${pretty(f.path)} (${f.why})`).join("; ")}${failed.length > 5 ? `; and ${failed.length - 5} more` : ""}.`), failed[0]?.e);
         await journal.record({ id, action: "delete", summary: `Deleted ${items.length} item(s)${failed.length ? ` (${failed.length} could not be deleted)` : ""}`, items });
         const lines = [`Deleted ${items.length} item(s). They are kept for ${cfg.keepHistoryDays} days. Undo id: ${id}`];
         if (failed.length) lines.push(`Not deleted (${failed.length}): ${failed.slice(0, 10).map((f) => `${pretty(f.path)} (${f.why})`).join("; ")}${failed.length > 10 ? `; and ${failed.length - 10} more` : ""}.`);
@@ -462,3 +463,24 @@ export function registerFileTools(ctx: Ctx): void {
 }
 
 export { text };
+
+/** Why the system would not move or delete an item, in plain words (the system's own text only for rare cases). */
+export function whyFailed(e: any): string {
+  switch (e?.code) {
+    case "EBUSY": return "it is open in another program: close it and try again";
+    case "EPERM": case "EACCES": return "the system does not allow changing it (locked, read-only, or protected)";
+    case "ENOENT": return "it is no longer there";
+    case "EEXIST": case "ENOTEMPTY": return "something with that name is already there";
+    case "ENOSPC": return "the destination disk is full";
+    case "EXDEV": return "it is on another disk and could not be copied over";
+    case "ENAMETOOLONG": return "the new name or path is too long";
+    case "EROFS": return "the disk is read-only";
+    default: return String(e?.message ?? e).slice(0, 200);
+  }
+}
+
+/** Keeps the system's error code (EBUSY, EPERM…) on our plain-words error, so the counts show the real cause. */
+function withCode<T extends Error>(err: T, cause: any): T {
+  if (typeof cause?.code === "string") (err as any).code = cause.code;
+  return err;
+}

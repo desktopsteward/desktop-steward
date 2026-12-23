@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {
   Journal
-} from "./lib/chunk-ENWRKWS6.mjs";
+} from "./lib/chunk-W7LVCMCR.mjs";
 import {
   HIDDEN_GLOBS,
   PolicyError,
@@ -722,9 +722,10 @@ ${page.join("\n")}${more}`;
       }
       const id = journal.newId();
       const items = [];
-      const { moveAnywhere } = await import("./lib/journal-DZ4PXGR4.mjs");
-      try {
-        for (const m of plan) {
+      const { moveAnywhere } = await import("./lib/journal-FS3EPSGB.mjs");
+      const failed = [];
+      for (const m of plan) {
+        try {
           if (m.caseOnly) {
             const tmp = `${m.from}.ds-rename-${process.pid}`;
             await fs3.rename(m.from, tmp);
@@ -733,12 +734,15 @@ ${page.join("\n")}${more}`;
           const item = { path: m.from, to: m.to };
           await journal.stamp(item, m.to);
           items.push(item);
+        } catch (e) {
+          failed.push({ path: m.from, why: whyFailed(e), e });
         }
-      } catch (e) {
-        if (items.length) await journal.record({ id, action: "move", summary: `Moved ${items.length} item(s) (stopped early)`, items });
-        throw new PolicyError(`Moved ${items.length} of ${plan.length} item(s), then ${pretty(plan[items.length].from)} could not be moved: ${e?.message ?? e}.${items.length ? ` The ${items.length} finished move(s) can be undone (undo id ${id}).` : ""}`);
       }
-      await journal.record({ id, action: "move", summary: `Moved ${items.length} item(s)`, items });
+      const list = (f, n) => f.slice(0, n).map((x) => `${pretty(x.path)} (${x.why})`).join("; ") + (f.length > n ? `; and ${f.length - n} more` : "");
+      if (!items.length) throw withCode(new PolicyError(`Nothing was moved: ${list(failed, 5)}.`), failed[0]?.e);
+      await journal.record({ id, action: "move", summary: `Moved ${items.length} item(s)${failed.length ? ` (${failed.length} could not be moved)` : ""}`, items });
+      if (failed.length) return `Moved ${items.length} of ${plan.length} item(s). Undo id: ${id}
+Not moved (${failed.length}): ${list(failed, 10)}.`;
       return `Moved ${items.length} item(s). Undo id: ${id}`;
     })
   );
@@ -777,10 +781,10 @@ ${page.join("\n")}${more}`;
         try {
           items.push({ path: r, trash: await journal.toTrash(id, r) });
         } catch (e) {
-          failed.push({ path: r, why: e?.code === "EBUSY" || e?.code === "EPERM" || e?.code === "EACCES" ? "it is open in another program or locked" : String(e?.message ?? e).slice(0, 200) });
+          failed.push({ path: r, why: whyFailed(e), e });
         }
       }
-      if (!items.length) throw new PolicyError(`Nothing was deleted: ${failed.slice(0, 5).map((f) => `${pretty(f.path)} (${f.why})`).join("; ")}${failed.length > 5 ? `; and ${failed.length - 5} more` : ""}. Close the program using them and try again.`);
+      if (!items.length) throw withCode(new PolicyError(`Nothing was deleted: ${failed.slice(0, 5).map((f) => `${pretty(f.path)} (${f.why})`).join("; ")}${failed.length > 5 ? `; and ${failed.length - 5} more` : ""}.`), failed[0]?.e);
       await journal.record({ id, action: "delete", summary: `Deleted ${items.length} item(s)${failed.length ? ` (${failed.length} could not be deleted)` : ""}`, items });
       const lines = [`Deleted ${items.length} item(s). They are kept for ${cfg.keepHistoryDays} days. Undo id: ${id}`];
       if (failed.length) lines.push(`Not deleted (${failed.length}): ${failed.slice(0, 10).map((f) => `${pretty(f.path)} (${f.why})`).join("; ")}${failed.length > 10 ? `; and ${failed.length - 10} more` : ""}.`);
@@ -909,6 +913,34 @@ ${page.join("\n")}${more}`;
       return [`${groups.length} duplicate group(s) in ${pretty(root)}, ${human(wasted)} could be freed:`, ...groups.slice(0, 50).flatMap((g) => ["", `${human(g.size)} \xD7 ${g.files.length}:`, ...g.files.map((f) => `  ${pretty(f)}`)])].join("\n") + partial;
     })
   );
+}
+function whyFailed(e) {
+  switch (e?.code) {
+    case "EBUSY":
+      return "it is open in another program: close it and try again";
+    case "EPERM":
+    case "EACCES":
+      return "the system does not allow changing it (locked, read-only, or protected)";
+    case "ENOENT":
+      return "it is no longer there";
+    case "EEXIST":
+    case "ENOTEMPTY":
+      return "something with that name is already there";
+    case "ENOSPC":
+      return "the destination disk is full";
+    case "EXDEV":
+      return "it is on another disk and could not be copied over";
+    case "ENAMETOOLONG":
+      return "the new name or path is too long";
+    case "EROFS":
+      return "the disk is read-only";
+    default:
+      return String(e?.message ?? e).slice(0, 200);
+  }
+}
+function withCode(err, cause) {
+  if (typeof cause?.code === "string") err.code = cause.code;
+  return err;
 }
 
 // src/tools/search.ts

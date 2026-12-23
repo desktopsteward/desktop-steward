@@ -17,8 +17,15 @@ async function moveAnywhere(from, to) {
     await fs.rename(from, to);
   } catch (e) {
     if (e?.code !== "EXDEV") throw e;
+    const isFile = (await fs.lstat(from)).isFile();
     await fs.cp(from, to, { recursive: true, force: false, errorOnExist: true });
-    await fs.rm(from, { recursive: true });
+    try {
+      await fs.rm(from, { recursive: true });
+    } catch (e2) {
+      if (isFile) await fs.rm(to, { force: true }).catch(() => {
+      });
+      throw e2;
+    }
   }
 }
 var Journal = class {

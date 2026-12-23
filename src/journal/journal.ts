@@ -41,8 +41,15 @@ export async function moveAnywhere(from: string, to: string): Promise<void> {
     await fs.rename(from, to);
   } catch (e: any) {
     if (e?.code !== "EXDEV") throw e;
+    const isFile = (await fs.lstat(from)).isFile();
     await fs.cp(from, to, { recursive: true, force: false, errorOnExist: true });
-    await fs.rm(from, { recursive: true });
+    try { await fs.rm(from, { recursive: true }); }
+    catch (e2) {
+      // A file that could not be removed (open in another program) is still whole: drop the copy so a retry is clean.
+      // A folder may be half removed, so its copy is the safe one and stays.
+      if (isFile) await fs.rm(to, { force: true }).catch(() => {});
+      throw e2;
+    }
   }
 }
 
