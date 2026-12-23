@@ -53,7 +53,6 @@ This repository is the core of Desktop Steward: the file tools, the folder rules
 ## What is in this repository
 
 - `plugin/` is the Claude plugin for Claude Code and Cowork. It connects to the Desktop Steward app on your computer through `relay.desktopsteward.com/mcp` (sign-in with the 8-digit code from the app), so it has every tool of the app, PDFs, statements and email included. Install the app from desktopsteward.com first.
-- `plugin-local/` is the local plugin: the core below runs on your computer as `node server/index.mjs`, with the file tools only, no account and no network.
 - `src/` is the readable source of the core: the file tools, the folder rules, the confirmation step and undo. `dist/` is a self-contained build of it: `node dist/index.mjs` runs the core alone as a local MCP server with the file tools only (no PDF/Word text reader, search in plain Node).
 
 ## Configuration
