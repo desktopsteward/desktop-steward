@@ -1,0 +1,19 @@
+{
+  "name": "desktop-steward-local",
+  "displayName": "Desktop Steward (local)",
+  "version": "0.3.19",
+  "icon": "./.claude-plugin/icon.png",
+  "description": "Safe hands for Claude on your own computer, with no account and no server: find, read, tidy and organize files inside folders you allow, with a confirmation window before anything risky and undo for every change. It can write, move and delete files in the folders you open for changes (deleting always asks first and is kept a week for undo). It sends nothing anywhere.",
+  "author": {
+    "name": "ED&EU LTD",
+    "url": "https://desktopsteward.com"
+  },
+  "homepage": "https://desktopsteward.com",
+  "privacyPolicyUrl": "https://desktopsteward.com/privacy/",
+  "termsOfServiceUrl": "https://desktopsteward.com/terms/",
+  "documentationUrl": "https://desktopsteward.com/claude/",
+  "supportUrl": "https://github.com/desktopsteward/desktop-steward/issues",
+  "repository": "https://github.com/desktopsteward/desktop-steward",
+  "license": "MIT",
+  "keywords": ["files", "organize", "tidy", "duplicates", "disk space", "undo", "safe", "local"]
+}
