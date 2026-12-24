@@ -12,6 +12,9 @@ export type Zone = "forbidden" | "write" | "read" | "outside";
 export class PolicyError extends Error {}
 /** The user's own folder rules said no: like a No in the confirmation window, this is the tool working as set up, not a failure. */
 export class RuleRefusal extends PolicyError {}
+/** An app the tool needs is not open or not allowed yet (classic Outlook closed, the new Outlook, a macOS permission not given):
+ *  the tool worked and says what the user has to do, so it is an answer, not a failed call. */
+export class AppUnavailable extends PolicyError {}
 
 /** Hidden or system items: dotfiles, plus the names Windows hides (folder settings, thumbnail caches, Office lock files, recycle bin). */
 export const HIDDEN_NAME = /^(\.|~\$)|^(desktop\.ini|thumbs\.db|ehthumbs(_vista)?\.db|\$recycle\.bin|system volume information)$/i;

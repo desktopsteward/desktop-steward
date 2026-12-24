@@ -1,4 +1,5 @@
 import {
+  AppUnavailable,
   HIDDEN_GLOBS,
   HIDDEN_NAME,
   PolicyError,
@@ -15,10 +16,11 @@ import {
   rejectOddPaths,
   requireReadable,
   requireWritable
-} from "./chunk-CU7GTXXA.mjs";
+} from "./chunk-QV2OGLRS.mjs";
 import "./chunk-WTKLNQEK.mjs";
 import "./chunk-44BE37TU.mjs";
 export {
+  AppUnavailable,
   HIDDEN_GLOBS,
   HIDDEN_NAME,
   PolicyError,

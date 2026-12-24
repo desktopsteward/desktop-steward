@@ -14,6 +14,8 @@ var PolicyError = class extends Error {
 };
 var RuleRefusal = class extends PolicyError {
 };
+var AppUnavailable = class extends PolicyError {
+};
 var HIDDEN_NAME = /^(\.|~\$)|^(desktop\.ini|thumbs\.db|ehthumbs(_vista)?\.db|\$recycle\.bin|system volume information)$/i;
 var isHiddenName = (name) => HIDDEN_NAME.test(name);
 var HIDDEN_GLOBS = ["!.*", "!~$*", "!desktop.ini", "!thumbs.db", "!ehthumbs*.db", "!$recycle.bin", "!system volume information"].flatMap((g) => ["--iglob", g]);
@@ -216,6 +218,7 @@ async function missing(real, cfg) {
 export {
   PolicyError,
   RuleRefusal,
+  AppUnavailable,
   HIDDEN_NAME,
   isHiddenName,
   HIDDEN_GLOBS,

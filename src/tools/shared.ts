@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "../config.js";
 import type { Journal } from "../journal/journal.js";
-import { PolicyError, RuleRefusal } from "../policy/paths.js";
+import { PolicyError, RuleRefusal, AppUnavailable } from "../policy/paths.js";
 import { ApprovalRequired, Declined, takePendingHint } from "../policy/approvals.js";
 import { logActivity } from "../activity/log.js";
 import { VERSION } from "../version.js";
@@ -53,6 +53,11 @@ export async function run(tool: string, summary: string, body: () => Promise<Too
       // but it is not a failed call. The marker lets the relay count these apart from real errors (counts only).
       await logActivity({ tool, text: `${summary} — ${e.message}`, ok: false });
       return { ...text(e.message), _meta: { "desktopsteward/refused": true } };
+    }
+    if (e instanceof AppUnavailable) {
+      // Outlook closed, a permission not given yet: the answer tells the user what to open or allow. Counted apart (counts only).
+      await logActivity({ tool, text: `${summary} — ${e.message}`, ok: false });
+      return { ...text(e.message), _meta: { "desktopsteward/unavailable": true } };
     }
     const kind = errorKind(e), at = errorAt(e), code = errorCode(e);
     if (e?.code === "ENOENT" && typeof e.path === "string" && explainMissing) e = await explainMissing(e.path).catch(() => e);

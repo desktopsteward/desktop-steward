@@ -3,6 +3,7 @@ import {
   Journal
 } from "./lib/chunk-W7LVCMCR.mjs";
 import {
+  AppUnavailable,
   HIDDEN_GLOBS,
   PolicyError,
   RuleRefusal,
@@ -11,7 +12,7 @@ import {
   pretty,
   requireReadable,
   requireWritable
-} from "./lib/chunk-CU7GTXXA.mjs";
+} from "./lib/chunk-QV2OGLRS.mjs";
 import {
   ACTIVITY_FILE,
   APP_DIR,
@@ -381,6 +382,10 @@ async function run(tool, summary, body) {
       await logActivity({ tool, text: `${summary} \u2014 ${e.message}`, ok: false });
       return { ...text(e.message), _meta: { "desktopsteward/refused": true } };
     }
+    if (e instanceof AppUnavailable) {
+      await logActivity({ tool, text: `${summary} \u2014 ${e.message}`, ok: false });
+      return { ...text(e.message), _meta: { "desktopsteward/unavailable": true } };
+    }
     const kind = errorKind(e), at = errorAt(e), code = errorCode(e);
     if (e?.code === "ENOENT" && typeof e.path === "string" && explainMissing) e = await explainMissing(e.path).catch(() => e);
     const msg = e instanceof PolicyError || e instanceof ApprovalRequired ? e.message : `Could not ${summary}: ${e?.message ?? e}`;
@@ -463,7 +468,7 @@ var MAX_LINE_CHARS = 2e3;
 var BINARY_DOC = /\.(docx?|xlsx?|pptx?|pdf|odt|ods|odp|pages|numbers|key|zip|rar|7z|png|jpe?g|gif|webp|heic|tiff?|mp3|mp4|mov)$/i;
 var sameCase = process.platform === "linux" ? (a) => a : (a) => a.normalize("NFC").toLowerCase();
 async function refuseRoot(real, cfg) {
-  const { realize, isInside, RuleRefusal: RuleRefusal2 } = await import("./lib/paths-DNNR43SY.mjs");
+  const { realize, isInside, RuleRefusal: RuleRefusal2 } = await import("./lib/paths-Q644A5XS.mjs");
   for (const w of cfg.writeFolders) {
     const rw = await realize(w);
     if (isInside(real, rw)) throw new RuleRefusal2(`${pretty(real)} is one of the folders opened to the AI (or contains one). It can be tidied inside, but not moved or deleted itself.`);
@@ -684,7 +689,7 @@ ${page.join("\n")}${more}`;
     },
     async ({ moves }) => run("move_files", `move ${moves.length} item(s)`, async () => {
       const plan = [];
-      const { isInside } = await import("./lib/paths-DNNR43SY.mjs");
+      const { isInside } = await import("./lib/paths-Q644A5XS.mjs");
       const seenFrom = /* @__PURE__ */ new Map();
       const seenTo = /* @__PURE__ */ new Map();
       for (const m of moves) {
