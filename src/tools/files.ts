@@ -464,7 +464,6 @@ export function registerFileTools(ctx: Ctx): void {
 
 export { text };
 
-/** Why the system would not move or delete an item, in plain words (the system's own text only for rare cases). */
 /** Keeps the system's error code (EBUSY, EPERM…) on our plain-words error, so the counts show the real cause. */
 function withCode<T extends Error>(err: T, cause: any): T {
   if (typeof cause?.code === "string") (err as any).code = cause.code;
