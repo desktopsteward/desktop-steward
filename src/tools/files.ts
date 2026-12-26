@@ -8,7 +8,7 @@ import { t } from "../policy/i18n.js";
 
 /** How long a folder scan may run before it answers with what it has (chat apps give up on a call after about a minute). */
 export const SCAN_BUDGET_MS = 35_000;
-import { run, text, human, Declined, setMissingExplainer, readScan, extraReaders, readFileTool, type Ctx, type ToolResult } from "./shared.js";
+import { run, text, human, Declined, setMissingExplainer, readScan, extraReaders, readFileTool, type Ctx, type ToolResult, whyFailed } from "./shared.js";
 
 const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
 const MAX_WRITE_BYTES = 20 * 1024 * 1024;
@@ -465,20 +465,6 @@ export function registerFileTools(ctx: Ctx): void {
 export { text };
 
 /** Why the system would not move or delete an item, in plain words (the system's own text only for rare cases). */
-export function whyFailed(e: any): string {
-  switch (e?.code) {
-    case "EBUSY": return "it is open in another program: close it and try again";
-    case "EPERM": case "EACCES": return "the system does not allow changing it (locked, read-only, or protected)";
-    case "ENOENT": return "it is no longer there";
-    case "EEXIST": case "ENOTEMPTY": return "something with that name is already there";
-    case "ENOSPC": return "the destination disk is full";
-    case "EXDEV": return "it is on another disk and could not be copied over";
-    case "ENAMETOOLONG": return "the new name or path is too long";
-    case "EROFS": return "the disk is read-only";
-    default: return String(e?.message ?? e).slice(0, 200);
-  }
-}
-
 /** Keeps the system's error code (EBUSY, EPERM…) on our plain-words error, so the counts show the real cause. */
 function withCode<T extends Error>(err: T, cause: any): T {
   if (typeof cause?.code === "string") (err as any).code = cause.code;

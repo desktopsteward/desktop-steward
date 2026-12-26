@@ -346,7 +346,7 @@ async function recentActivity(limit = 30) {
 }
 
 // src/version.ts
-var VERSION = "0.3.20";
+var VERSION = "0.3.21";
 
 // src/tools/shared.ts
 import { readFileSync } from "node:fs";
@@ -388,11 +388,38 @@ async function run(tool, summary, body) {
     }
     const kind = errorKind(e), at = errorAt(e), code = errorCode(e);
     if (e?.code === "ENOENT" && typeof e.path === "string" && explainMissing) e = await explainMissing(e.path).catch(() => e);
-    const msg = e instanceof PolicyError || e instanceof ApprovalRequired ? e.message : `Could not ${summary}: ${e?.message ?? e}`;
+    const plain = PLAIN_CODES.has(e?.code) ? `${whyFailed(e)}${e.code === "EPERM" && process.platform === "darwin" ? MAC_PRIVACY : ""}.` : e?.message ?? e;
+    const msg = e instanceof PolicyError || e instanceof ApprovalRequired ? e.message : `Could not ${summary}: ${plain}`;
     await logActivity({ tool, text: `${summary} \u2014 ${msg}`, ok: false });
     return { content: [{ type: "text", text: msg }], isError: true, _meta: { "desktopsteward/error": kind, "desktopsteward/at": `${at}@${VERSION}`, "desktopsteward/code": code } };
   }
 }
+function whyFailed(e) {
+  switch (e?.code) {
+    case "EBUSY":
+      return "it is open in another program: close it and try again";
+    case "EPERM":
+    case "EACCES":
+      return "the system did not allow it (the item is locked, read-only or protected)";
+    case "ENOENT":
+      return "it is no longer there";
+    case "EEXIST":
+    case "ENOTEMPTY":
+      return "something with that name is already there";
+    case "ENOSPC":
+      return "the destination disk is full";
+    case "EXDEV":
+      return "it is on another disk and could not be copied over";
+    case "ENAMETOOLONG":
+      return "the new name or path is too long";
+    case "EROFS":
+      return "the disk is read-only";
+    default:
+      return String(e?.message ?? e).slice(0, 200);
+  }
+}
+var PLAIN_CODES = /* @__PURE__ */ new Set(["EBUSY", "EPERM", "EACCES", "ENOSPC", "EROFS", "ENAMETOOLONG"]);
+var MAC_PRIVACY = ". On a Mac this is often privacy protection: the user can allow Desktop Steward in System Settings > Privacy & Security > Files and Folders (or Full Disk Access)";
 function errorKind(e) {
   const code = e?.code, m = String(e?.message ?? "");
   if (code === "ENOENT" || / does not exist\b/.test(m)) return "missing";
@@ -919,30 +946,6 @@ Not moved (${failed.length}): ${list(failed, 10)}.`;
     })
   );
 }
-function whyFailed(e) {
-  switch (e?.code) {
-    case "EBUSY":
-      return "it is open in another program: close it and try again";
-    case "EPERM":
-    case "EACCES":
-      return "the system does not allow changing it (locked, read-only, or protected)";
-    case "ENOENT":
-      return "it is no longer there";
-    case "EEXIST":
-    case "ENOTEMPTY":
-      return "something with that name is already there";
-    case "ENOSPC":
-      return "the destination disk is full";
-    case "EXDEV":
-      return "it is on another disk and could not be copied over";
-    case "ENAMETOOLONG":
-      return "the new name or path is too long";
-    case "EROFS":
-      return "the disk is read-only";
-    default:
-      return String(e?.message ?? e).slice(0, 200);
-  }
-}
 function withCode(err, cause) {
   if (typeof cause?.code === "string") err.code = cause.code;
   return err;
@@ -1032,7 +1035,8 @@ async function rg(args, cwd, maxBytes = 2e5, fallback) {
     child.on("error", reject);
     child.on("close", (code) => {
       clearTimeout(timer);
-      if (code === 0 || code === 1 || code === null || partial) resolve({ text: partial === "cap" ? out.slice(0, out.lastIndexOf("\n") + 1) : out, partial });
+      if (code === 2 && !partial) partial = "skipped";
+      if (code === 0 || code === 1 || code === 2 || code === null || partial) resolve({ text: partial === "cap" ? out.slice(0, out.lastIndexOf("\n") + 1) : out, partial });
       else reject(new Error(err.trim() || `search failed (${code})`));
     });
   });
@@ -1055,7 +1059,7 @@ function registerSearchTools(ctx) {
     async ({ folder, query, in: mode, max_results }) => run("search_files", `search "${query}" in ${folder}`, async () => {
       const root = await requireReadable(folder, cfg);
       const rel = (l) => l.replace(/^\.[\\/]/, "");
-      const note = (p) => p === "timeout" ? " (search stopped after 20 seconds: results are partial; search a smaller folder for all of them)" : p === "cap" ? " (too many results: list is partial; use a more specific query)" : "";
+      const note = (p) => p === "timeout" ? " (search stopped after 20 seconds: results are partial; search a smaller folder for all of them)" : p === "cap" ? " (too many results: list is partial; use a more specific query)" : p === "skipped" ? " (some files or folders here could not be opened and were skipped)" : "";
       if (mode === "name") {
         const found2 = await rg(["--files", "--hidden", "--no-ignore", ...HIDDEN_GLOBS, "-g", "!node_modules", "."], root, 2e6, () => walkSearch(root, null, 2e6));
         const q = query.trim().normalize("NFC").toLowerCase();
@@ -1177,8 +1181,9 @@ async function tagInvalid(server, name, args, r) {
   return { ...r, _meta: { "desktopsteward/error": "invalid", "desktopsteward/at": `${param}@${VERSION}`, "desktopsteward/code": code } };
 }
 function lateAnswer(tool) {
-  const text2 = isAsking() ? `A confirmation window is open on the computer and nobody has answered it yet. If the user allows it there, ${tool} will finish on its own; the history tool then shows the result. Tell the user to look at the computer screen, or ask them whether to try again later.` : `${tool} is still working on the computer after almost a minute, so this answer comes before it finishes. This usually means Mail, Calendar or Outlook is slow or busy, or the computer is showing a permission window. Suggest a smaller request (for example fewer days), or trying again in a minute; changes it makes still appear in the history tool.`;
-  return { content: [{ type: "text", text: text2 }], _meta: { "desktopsteward/late": true } };
+  const asking2 = isAsking();
+  const text2 = asking2 ? `A confirmation window is open on the computer and nobody has answered it yet. If the user allows it there, ${tool} will finish on its own; the history tool then shows the result. Tell the user to look at the computer screen, or ask them whether to try again later.` : `${tool} is still working on the computer after almost a minute, so this answer comes before it finishes. This usually means Mail, Calendar or Outlook is slow or busy, or the computer is showing a permission window. Suggest a smaller request (for example fewer days), or trying again in a minute; changes it makes still appear in the history tool.`;
+  return { content: [{ type: "text", text: text2 }], _meta: { "desktopsteward/late": asking2 ? "asking" : "working" } };
 }
 
 // src/index.ts

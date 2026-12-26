@@ -61,12 +61,31 @@ export async function run(tool: string, summary: string, body: () => Promise<Too
     }
     const kind = errorKind(e), at = errorAt(e), code = errorCode(e);
     if (e?.code === "ENOENT" && typeof e.path === "string" && explainMissing) e = await explainMissing(e.path).catch(() => e);
-    const msg = e instanceof PolicyError || e instanceof ApprovalRequired ? e.message : `Could not ${summary}: ${e?.message ?? e}`;
+    const plain = PLAIN_CODES.has(e?.code) ? `${whyFailed(e)}${e.code === "EPERM" && process.platform === "darwin" ? MAC_PRIVACY : ""}.` : e?.message ?? e;
+    const msg = e instanceof PolicyError || e instanceof ApprovalRequired ? e.message : `Could not ${summary}: ${plain}`;
     await logActivity({ tool, text: `${summary} — ${msg}`, ok: false });
     // The kind of error (never the message or paths) lets the relay count what goes wrong per tool.
     return { content: [{ type: "text", text: msg }], isError: true, _meta: { "desktopsteward/error": kind, "desktopsteward/at": `${at}@${VERSION}`, "desktopsteward/code": code } };
   }
 }
+
+/** A system error code in plain words ("it is open in another program…"); other errors keep their message. */
+export function whyFailed(e: any): string {
+  switch (e?.code) {
+    case "EBUSY": return "it is open in another program: close it and try again";
+    case "EPERM": case "EACCES": return "the system did not allow it (the item is locked, read-only or protected)";
+    case "ENOENT": return "it is no longer there";
+    case "EEXIST": case "ENOTEMPTY": return "something with that name is already there";
+    case "ENOSPC": return "the destination disk is full";
+    case "EXDEV": return "it is on another disk and could not be copied over";
+    case "ENAMETOOLONG": return "the new name or path is too long";
+    case "EROFS": return "the disk is read-only";
+    default: return String(e?.message ?? e).slice(0, 200);
+  }
+}
+
+const PLAIN_CODES = new Set(["EBUSY", "EPERM", "EACCES", "ENOSPC", "EROFS", "ENAMETOOLONG"]);
+const MAC_PRIVACY = ". On a Mac this is often privacy protection: the user can allow Desktop Steward in System Settings > Privacy & Security > Files and Folders (or Full Disk Access)";
 
 export type ErrorKind = "missing" | "wrong_type" | "unreadable" | "invalid" | "internal";
 /** What kind of error a tool hit: a path that does not exist, a file where a folder was expected (or the reverse),

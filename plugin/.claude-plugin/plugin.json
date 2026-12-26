@@ -1,7 +1,7 @@
 {
   "name": "desktop-steward",
   "displayName": "Desktop Steward",
-  "version": "0.3.20",
+  "version": "0.3.21",
   "icon": "./.claude-plugin/icon.png",
   "description": "Let Claude work with the files and paperwork on your own Mac or Windows PC, through the free Desktop Steward app. Files: find, read and tidy folders, rename by content, find duplicates and what fills the disk, zip and unzip. PDFs and documents: combine, split, fill in forms, sign, redact, shrink, convert PDF to Word; write Word documents, presentations and Excel sheets with charts. Money and paperwork: read bank statements, turn receipts into a spreadsheet, find bills, subscriptions and deadlines, check messages and links for scams. Mail and calendar (when you turn them on): inbox summary, sort spam and newsletters, save attachments, unsubscribe, add meetings. Works in Claude chat, on your phone and in Claude Code. Only folders you allow; asks before deleting or other risky steps; every file change can be undone. It can delete files (after a confirmation, kept a week for undo), move emails to junk or folders and send unsubscribe requests you choose; it never sends email, pays or publishes.",
   "author": {

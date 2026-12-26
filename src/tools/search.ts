@@ -46,7 +46,7 @@ async function walkSearch(root: string, content: string | null, maxBytes: number
   return { text: out.join("\n"), partial: stack.length ? (size >= maxBytes ? "cap" : "timeout") : null };
 }
 
-type Found = { text: string; partial: "timeout" | "cap" | null };
+type Found = { text: string; partial: "timeout" | "cap" | "skipped" | null };
 
 async function rg(args: string[], cwd: string, maxBytes = 200_000, fallback?: () => Promise<Found>): Promise<Found> {
   const rgPath = await rgBinary();
@@ -63,7 +63,9 @@ async function rg(args: string[], cwd: string, maxBytes = 200_000, fallback?: ()
     child.on("error", reject);
     child.on("close", (code) => {
       clearTimeout(timer);
-      if (code === 0 || code === 1 || code === null || partial) resolve({ text: partial === "cap" ? out.slice(0, out.lastIndexOf("\n") + 1) : out, partial });
+      // 2 = finished, but some files or folders could not be read (no permission, system folders): what was found still counts.
+      if (code === 2 && !partial) partial = "skipped";
+      if (code === 0 || code === 1 || code === 2 || code === null || partial) resolve({ text: partial === "cap" ? out.slice(0, out.lastIndexOf("\n") + 1) : out, partial });
       else reject(new Error(err.trim() || `search failed (${code})`));
     });
   });
@@ -87,7 +89,7 @@ export function registerSearchTools(ctx: Ctx): void {
       run("search_files", `search "${query}" in ${folder}`, async () => {
         const root = await requireReadable(folder, cfg);
         const rel = (l: string) => l.replace(/^\.[\\/]/, "");
-        const note = (p: Found["partial"]) => p === "timeout" ? " (search stopped after 20 seconds: results are partial; search a smaller folder for all of them)" : p === "cap" ? " (too many results: list is partial; use a more specific query)" : "";
+        const note = (p: Found["partial"]) => p === "timeout" ? " (search stopped after 20 seconds: results are partial; search a smaller folder for all of them)" : p === "cap" ? " (too many results: list is partial; use a more specific query)" : p === "skipped" ? " (some files or folders here could not be opened and were skipped)" : "";
         if (mode === "name") {
           // --no-ignore: a folder's .gitignore must not hide the user's own files.
           const found = await rg(["--files", "--hidden", "--no-ignore", ...HIDDEN_GLOBS, "-g", "!node_modules", "."], root, 2_000_000, () => walkSearch(root, null, 2_000_000));

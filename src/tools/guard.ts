@@ -41,8 +41,9 @@ async function tagInvalid(server: McpServer, name: string, args: unknown, r: any
 }
 
 export function lateAnswer(tool: string) {
-  const text = isAsking()
+  const asking = isAsking();
+  const text = asking
     ? `A confirmation window is open on the computer and nobody has answered it yet. If the user allows it there, ${tool} will finish on its own; the history tool then shows the result. Tell the user to look at the computer screen, or ask them whether to try again later.`
     : `${tool} is still working on the computer after almost a minute, so this answer comes before it finishes. This usually means Mail, Calendar or Outlook is slow or busy, or the computer is showing a permission window. Suggest a smaller request (for example fewer days), or trying again in a minute; changes it makes still appear in the history tool.`;
-  return { content: [{ type: "text", text }], _meta: { "desktopsteward/late": true } };
+  return { content: [{ type: "text", text }], _meta: { "desktopsteward/late": asking ? "asking" : "working" } };
 }
