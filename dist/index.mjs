@@ -391,7 +391,9 @@ async function run(tool, summary, body) {
     const plain = PLAIN_CODES.has(e?.code) ? `${whyFailed(e)}${e.code === "EPERM" && process.platform === "darwin" ? MAC_PRIVACY : ""}.` : e?.message ?? e;
     const msg = e instanceof PolicyError || e instanceof ApprovalRequired ? e.message : `Could not ${summary}: ${plain}`;
     await logActivity({ tool, text: `${summary} \u2014 ${msg}`, ok: false });
-    return { content: [{ type: "text", text: msg }], isError: true, _meta: { "desktopsteward/error": kind, "desktopsteward/at": `${at}@${VERSION}`, "desktopsteward/code": code } };
+    const _meta = { "desktopsteward/error": kind, "desktopsteward/at": `${at}@${VERSION}`, "desktopsteward/code": code };
+    if (NOT_OUR_FAULT.has(kind)) return { content: [{ type: "text", text: msg }], _meta };
+    return { content: [{ type: "text", text: msg }], isError: true, _meta };
   }
 }
 function whyFailed(e) {
@@ -418,13 +420,15 @@ function whyFailed(e) {
       return String(e?.message ?? e).slice(0, 200);
   }
 }
+var NOT_OUR_FAULT = /* @__PURE__ */ new Set(["missing", "wrong_type", "unreadable"]);
 var PLAIN_CODES = /* @__PURE__ */ new Set(["EBUSY", "EPERM", "EACCES", "ENOSPC", "EROFS", "ENAMETOOLONG"]);
 var MAC_PRIVACY = ". On a Mac this is often privacy protection: the user can allow Desktop Steward in System Settings > Privacy & Security > Files and Folders (or Full Disk Access)";
 function errorKind(e) {
   const code = e?.code, m = String(e?.message ?? "");
-  if (code === "ENOENT" || / does not exist\b/.test(m)) return "missing";
+  if (code === "ENOENT" || / does not exist\b(?! yet)/.test(m)) return "missing";
   if (code === "ENOTDIR" || code === "EISDIR" || / is (not )?a (folder|file)\b/.test(m)) return "wrong_type";
-  if (code === "EACCES" || code === "EPERM" || code === "EBUSY" || /iCloud|password|encrypted|damaged|corrupt|could not be read/i.test(m)) return "unreadable";
+  if (code === "ENAMETOOLONG") return "invalid";
+  if (code === "EACCES" || code === "EPERM" || code === "EBUSY" || code === "ENOSPC" || code === "EROFS" || /iCloud|password|encrypted|damaged|corrupt|could not be read/i.test(m)) return "unreadable";
   if (e instanceof PolicyError) return "invalid";
   return "internal";
 }

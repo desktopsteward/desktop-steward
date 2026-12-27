@@ -65,7 +65,12 @@ export async function run(tool: string, summary: string, body: () => Promise<Too
     const msg = e instanceof PolicyError || e instanceof ApprovalRequired ? e.message : `Could not ${summary}: ${plain}`;
     await logActivity({ tool, text: `${summary} — ${msg}`, ok: false });
     // The kind of error (never the message or paths) lets the relay count what goes wrong per tool.
-    return { content: [{ type: "text", text: msg }], isError: true, _meta: { "desktopsteward/error": kind, "desktopsteward/at": `${at}@${VERSION}`, "desktopsteward/code": code } };
+    const _meta = { "desktopsteward/error": kind, "desktopsteward/at": `${at}@${VERSION}`, "desktopsteward/code": code };
+    // A path that does not exist, a file where a folder was meant (or the reverse), an item the system keeps locked or private:
+    // the AI or the user picked something that is not there or not open, nothing broke. The AI reads the same words and can correct
+    // itself, but the chat apps do not count it as a failed tool (their error rates are for our faults). The relay still counts it.
+    if (NOT_OUR_FAULT.has(kind)) return { content: [{ type: "text", text: msg }], _meta };
+    return { content: [{ type: "text", text: msg }], isError: true, _meta };
   }
 }
 
@@ -84,17 +89,20 @@ export function whyFailed(e: any): string {
   }
 }
 
+const NOT_OUR_FAULT = new Set<ErrorKind>(["missing", "wrong_type", "unreadable"]);
 const PLAIN_CODES = new Set(["EBUSY", "EPERM", "EACCES", "ENOSPC", "EROFS", "ENAMETOOLONG"]);
 const MAC_PRIVACY = ". On a Mac this is often privacy protection: the user can allow Desktop Steward in System Settings > Privacy & Security > Files and Folders (or Full Disk Access)";
 
 export type ErrorKind = "missing" | "wrong_type" | "unreadable" | "invalid" | "internal";
 /** What kind of error a tool hit: a path that does not exist, a file where a folder was expected (or the reverse),
- *  something that could not be read, a request the tool cannot do as asked, or a fault of ours. */
+ *  something the system would not let us read or change (locked, private, disk full or read-only), a request the tool cannot do
+ *  as asked, or a fault of ours. The first three are not our faults and are answered without isError (see run). */
 export function errorKind(e: any): ErrorKind {
   const code = e?.code, m = String(e?.message ?? "");
-  if (code === "ENOENT" || / does not exist\b/.test(m)) return "missing";
+  if (code === "ENOENT" || / does not exist\b(?! yet)/.test(m)) return "missing";
   if (code === "ENOTDIR" || code === "EISDIR" || / is (not )?a (folder|file)\b/.test(m)) return "wrong_type";
-  if (code === "EACCES" || code === "EPERM" || code === "EBUSY" || /iCloud|password|encrypted|damaged|corrupt|could not be read/i.test(m)) return "unreadable";
+  if (code === "ENAMETOOLONG") return "invalid";
+  if (code === "EACCES" || code === "EPERM" || code === "EBUSY" || code === "ENOSPC" || code === "EROFS" || /iCloud|password|encrypted|damaged|corrupt|could not be read/i.test(m)) return "unreadable";
   if (e instanceof PolicyError) return "invalid";
   return "internal";
 }
