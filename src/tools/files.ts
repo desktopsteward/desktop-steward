@@ -8,7 +8,7 @@ import { startJob, endJob } from "./progress.js";
 import { t } from "../policy/i18n.js";
 
 /** How long a folder scan may run before it answers with what it has (chat apps give up on a call after about a minute). */
-export const SCAN_BUDGET_MS = 35_000;
+export const SCAN_BUDGET_MS = Number(process.env.DESKTOP_STEWARD_SCAN_BUDGET_MS) || 35_000; // tests set a short one
 import { run, text, human, Declined, setMissingExplainer, readScan, extraReaders, readFileTool, type Ctx, type ToolResult, whyFailed } from "./shared.js";
 
 const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
@@ -30,13 +30,35 @@ async function refuseRoot(real: string, cfg: Ctx["cfg"]): Promise<void> {
   }
 }
 
-async function hashFile(p: string): Promise<string> {
+/** A file's checksum, or of its first and last 64 KB only (quick = a cheap first sort of same-size files). Gives up (TooLate)
+ *  once the deadline passes, so one huge file cannot hold the answer past what the chat apps wait for. */
+class TooLate extends Error {}
+async function hashFile(p: string, deadline = Infinity, quick = false): Promise<string> {
   const { createReadStream } = await import("node:fs");
-  return new Promise((resolve, reject) => {
-    const h = crypto.createHash("sha1");
-    createReadStream(p).on("data", (d) => h.update(d)).on("end", () => resolve(h.digest("hex"))).on("error", reject);
+  const h = crypto.createHash("sha1");
+  const part = (opts: { start?: number; end?: number }) => new Promise<void>((resolve, reject) => {
+    const s = createReadStream(p, opts);
+    s.on("data", (d) => { h.update(d); if (Date.now() > deadline) { s.destroy(); reject(new TooLate()); } }).on("end", resolve).on("error", reject);
   });
+  // Up to 128 KB the quick checksum is of the whole file.
+  const size = quick ? (await fs.stat(p)).size : 0;
+  if (!quick || size <= 131_072) await part({});
+  else { await part({ start: 0, end: 65_535 }); await part({ start: size - 65_536 }); }
+  return h.digest("hex");
 }
+
+/** Stats a folder's files 64 at a time (much faster than one by one on big folders and slow disks). */
+async function statAll(dir: string, names: string[]): Promise<Array<[string, string, import("node:fs").Stats | null]>> {
+  const out: Array<[string, string, import("node:fs").Stats | null]> = [];
+  for (let i = 0; i < names.length; i += 64) {
+    const chunk = names.slice(i, i + 64);
+    const sts = await Promise.all(chunk.map((n) => fs.stat(path.join(dir, n)).catch(() => null)));
+    chunk.forEach((n, j) => out.push([n, path.join(dir, n), sts[j]]));
+  }
+  return out;
+}
+/** Resolves after ms (to race a scan that a stuck disk or cloud file could hold up). */
+const after = (ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.());
 
 /** The Claude directory plugin ships without the PDF and Word readers (bundled files must stay small). */
 const NO_READER = "This build of Desktop Steward cannot read PDF or Word text. Open the file with your own file reader, or install the full Desktop Steward from https://desktopsteward.com/download/.";
@@ -400,34 +422,36 @@ export function registerFileTools(ctx: Ctx): void {
         const root = await requireReadable(p, cfg);
         const rs = await fs.stat(root).catch(() => null);
         if (rs?.isFile()) return `${pretty(root)} is a file of ${human(rs.size)}. Use disk_usage on ${pretty(path.dirname(root))} to see what else takes space there.`;
-        const files: Array<[string, number]> = [];
-        const dirs = new Map<string, number>();
-        let scanned = 0;
         // Answer within ~35 s (chat apps give up after about a minute): a huge folder gets a partial scan, not a timeout.
+        // The scan stops at the deadline, and the answer does not wait for a disk or cloud file that hangs (it is cut off at +5 s).
+        const files: Array<[string, number]> = [];
+        const sizes = new Map<string, number>(); // first-level sub-folder → bytes
+        let total = 0, scanned = 0, late = false, capped = false, over = false;
         const deadline = Date.now() + SCAN_BUDGET_MS;
-        let late = false;
-        const walk = async (dir: string): Promise<number> => {
-          let total = 0;
+        const stop = () => { if (over || Date.now() > deadline) { late = true; return true; } return scanned > 200_000 && (capped = true); };
+        const walk = async (dir: string, top: string | null): Promise<void> => {
+          if (stop()) return;
           const ents = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
-          for (const e of ents) {
-            if (scanned++ > 200_000) break;
-            if (Date.now() > deadline) { late = true; break; }
-            const full = path.join(dir, e.name);
-            if (e.isSymbolicLink()) continue;
-            if (e.isDirectory()) total += await walk(full);
-            else {
-              const st = await fs.stat(full).catch(() => null);
-              if (st) { if (!isHiddenName(e.name)) files.push([full, st.size]); total += st.size; }
+          const sub: string[] = [], plain: string[] = [];
+          for (const e of ents) { if (e.isSymbolicLink()) continue; (e.isDirectory() ? sub : plain).push(e.name); }
+          for (let i = 0; i < plain.length; i += 256) {
+            if (stop()) return;
+            for (const [name, full, st] of await statAll(dir, plain.slice(i, i + 256))) {
+              scanned++;
+              if (!st || over) continue;
+              if (!isHiddenName(name)) files.push([full, st.size]);
+              total += st.size;
+              if (top) sizes.set(top, (sizes.get(top) ?? 0) + st.size);
             }
           }
-          dirs.set(dir, total);
-          return total;
+          for (const d of sub) { if (top === null) sizes.set(d, sizes.get(d) ?? 0); await walk(path.join(dir, d), top ?? d); if (stop()) return; }
         };
-        const total = await walk(root);
-        const topDirs = [...dirs].filter(([d]) => d !== root && path.dirname(d) === root).sort((a, b) => b[1] - a[1]).slice(0, top);
-        const topFiles = files.sort((a, b) => b[1] - a[1]).slice(0, top);
+        await Promise.race([walk(root, null), after(SCAN_BUDGET_MS + 5_000)]);
+        over = true;
+        const topDirs = [...sizes].sort((a, b) => b[1] - a[1]).slice(0, top).map(([d, n]) => [path.join(root, d), n] as [string, number]);
+        const topFiles = [...files].sort((a, b) => b[1] - a[1]).slice(0, top);
         return [
-          `${pretty(root)}: ${human(total)} in ${files.length} files${late ? " (partial: the folder is too big to scan in time; run disk_usage on its biggest sub-folders for exact numbers)" : scanned > 200_000 ? " (partial scan)" : ""}`,
+          `${pretty(root)}: ${human(total)} in ${files.length} files${late ? " (partial: the folder is too big or too slow to scan in time; run disk_usage on its biggest sub-folders for exact numbers)" : capped ? " (partial scan)" : ""}`,
           "", "Biggest sub-folders:", ...topDirs.map(([d, s]) => `  ${human(s).padStart(8)}  ${path.basename(d)}`),
           "", "Biggest files:", ...topFiles.map(([f, s]) => `  ${human(s).padStart(8)}  ${pretty(f)}`),
         ].join("\n");
@@ -449,36 +473,48 @@ export function registerFileTools(ctx: Ctx): void {
         const bySize = new Map<number, string[]>();
         let n = 0;
         // Answer within ~40 s: listing gets 15 s, comparing contents the rest; the biggest candidates are compared first.
+        // Same-size files are first sorted by their first and last 64 KB; only those still alike are read in full, and a read
+        // stops at the deadline. A disk or cloud file that hangs cannot hold the answer either (cut off at +8 s).
         const start = Date.now();
-        let late = false;
+        const deadline = start + SCAN_BUDGET_MS;
+        let late = false, over = false;
         const walk = async (dir: string) => {
+          if (over || Date.now() - start > 15_000) { late = true; return; }
+          const sub: string[] = [], plain: string[] = [];
           for (const e of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
-            if (Date.now() - start > 15_000) { late = true; return; }
             if (n++ > 50_000 || isHiddenName(e.name) || e.isSymbolicLink()) continue;
-            const full = path.join(dir, e.name);
-            if (e.isDirectory()) await walk(full);
-            else {
-              const st = await fs.stat(full).catch(() => null);
-              if (st && st.size >= min_size_kb * 1024) bySize.set(st.size, [...(bySize.get(st.size) ?? []), full]);
-            }
+            (e.isDirectory() ? sub : plain).push(e.name);
+          }
+          for (const [, full, st] of await statAll(dir, plain)) if (st && st.size >= min_size_kb * 1024) bySize.set(st.size, [...(bySize.get(st.size) ?? []), full]);
+          for (const d of sub) await walk(path.join(dir, d));
+        };
+        const groups: Array<{ size: number; files: string[] }> = [];
+        let unchecked = 0;
+        const compare = async () => {
+          await walk(root);
+          const cands = [...bySize].filter(([, f]) => f.length > 1).sort((a, b) => b[0] * (b[1].length - 1) - a[0] * (a[1].length - 1));
+          for (const [size, files] of cands) {
+            if (over || Date.now() > deadline || size > 2 * 1024 * 1024 * 1024) { if (size <= 2 * 1024 * 1024 * 1024) { late = true; unchecked++; } continue; }
+            try {
+              const byQuick = new Map<string, string[]>();
+              for (const f of files) { const q = await hashFile(f, deadline, true).catch((e) => (e instanceof TooLate ? Promise.reject(e) : "")); if (q) byQuick.set(q, [...(byQuick.get(q) ?? []), f]); }
+              const found: Array<{ size: number; files: string[] }> = [];
+              for (const alike of byQuick.values()) {
+                if (alike.length < 2) continue;
+                // Up to 128 KB the quick checksum already covered the whole file.
+                if (size <= 131_072) { found.push({ size, files: alike }); continue; }
+                const byHash = new Map<string, string[]>();
+                for (const f of alike) { const h = await hashFile(f, deadline).catch((e) => (e instanceof TooLate ? Promise.reject(e) : "")); if (h) byHash.set(h, [...(byHash.get(h) ?? []), f]); }
+                for (const g of byHash.values()) if (g.length > 1) found.push({ size, files: g });
+              }
+              if (!over) groups.push(...found);
+            } catch (e) { if (!(e instanceof TooLate)) throw e; late = true; unchecked++; }
           }
         };
-        await walk(root);
-        const groups: Array<{ size: number; files: string[] }> = [];
-        const cands = [...bySize].filter(([, f]) => f.length > 1).sort((a, b) => b[0] * (b[1].length - 1) - a[0] * (a[1].length - 1));
-        let unchecked = 0;
-        for (const [size, files] of cands) {
-          if (Date.now() - start > SCAN_BUDGET_MS) { late = true; unchecked++; continue; }
-          const byHash = new Map<string, string[]>();
-          for (const f of files) {
-            if (size > 2 * 1024 * 1024 * 1024) continue;
-            const h = await hashFile(f);
-            byHash.set(h, [...(byHash.get(h) ?? []), f]);
-          }
-          for (const g of byHash.values()) if (g.length > 1) groups.push({ size, files: g });
-        }
+        await Promise.race([compare(), after(SCAN_BUDGET_MS + 8_000).then(() => { late = true; })]);
+        over = true;
         groups.sort((a, b) => b.size * (b.files.length - 1) - a.size * (a.files.length - 1));
-        const partial = late ? `\n\n(Partial: ${pretty(root)} is too big to check fully in time${unchecked ? `; ${unchecked} smaller group(s) of same-size files were not compared` : ""}. Run find_duplicates on its sub-folders, or with a larger min_size_kb, to check the rest.)` : "";
+        const partial = late ? `\n\n(Partial: ${pretty(root)} is too big or too slow to check fully in time${unchecked ? `; ${unchecked} group(s) of same-size files were not compared` : ""}. Run find_duplicates on its sub-folders, or with a larger min_size_kb, to check the rest.)` : "";
         if (!groups.length) return `No duplicates found in ${pretty(root)}.${partial}`;
         const wasted = groups.reduce((s, g) => s + g.size * (g.files.length - 1), 0);
         return [`${groups.length} duplicate group(s) in ${pretty(root)}, ${human(wasted)} could be freed:`, ...groups.slice(0, 50).flatMap((g) => ["", `${human(g.size)} × ${g.files.length}:`, ...g.files.map((f) => `  ${pretty(f)}`)])].join("\n") + partial;
