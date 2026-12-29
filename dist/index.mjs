@@ -346,7 +346,7 @@ async function recentActivity(limit = 30) {
 }
 
 // src/version.ts
-var VERSION = "0.3.22";
+var VERSION = "0.3.23";
 
 // src/tools/shared.ts
 import { readFileSync } from "node:fs";
