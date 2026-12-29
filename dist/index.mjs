@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 import {
-  Journal
-} from "./lib/chunk-W7LVCMCR.mjs";
+  Journal,
+  copyingNow,
+  endJob,
+  jobOf,
+  startJob
+} from "./lib/chunk-KO5G6FDD.mjs";
 import {
   AppUnavailable,
   HIDDEN_GLOBS,
@@ -346,7 +350,7 @@ async function recentActivity(limit = 30) {
 }
 
 // src/version.ts
-var VERSION = "0.3.23";
+var VERSION = "0.3.24";
 
 // src/tools/shared.ts
 import { readFileSync } from "node:fs";
@@ -388,7 +392,8 @@ async function run(tool, summary, body) {
     }
     const kind = errorKind(e), at = errorAt(e), code = errorCode(e);
     if (e?.code === "ENOENT" && typeof e.path === "string" && explainMissing) e = await explainMissing(e.path).catch(() => e);
-    const plain = PLAIN_CODES.has(e?.code) ? `${whyFailed(e)}${e.code === "EPERM" && process.platform === "darwin" ? MAC_PRIVACY : ""}.` : e?.message ?? e;
+    const pdf = pdfTrouble(e);
+    const plain = PLAIN_CODES.has(e?.code) ? `${whyFailed(e)}${e.code === "EPERM" && process.platform === "darwin" ? MAC_PRIVACY : ""}.` : pdf ?? e?.message ?? e;
     const msg = e instanceof PolicyError || e instanceof ApprovalRequired ? e.message : `Could not ${summary}: ${plain}`;
     await logActivity({ tool, text: `${summary} \u2014 ${msg}`, ok: false });
     const _meta = { "desktopsteward/error": kind, "desktopsteward/at": `${at}@${VERSION}`, "desktopsteward/code": code };
@@ -420,6 +425,13 @@ function whyFailed(e) {
       return String(e?.message ?? e).slice(0, 200);
   }
 }
+var PDF_DAMAGED = /* @__PURE__ */ new Set(["InvalidPDFException", "FormatError", "MissingPDFException"]);
+function pdfTrouble(e) {
+  const n = e?.name ?? e?.constructor?.name;
+  if (n === "PasswordException") return "the PDF is locked with a password. The user can open it with the password and save a copy without one (or print it to a new PDF).";
+  if (PDF_DAMAGED.has(n)) return "the file is damaged or is not really a PDF. The user can open it in a PDF viewer and save or export it again as PDF.";
+  return void 0;
+}
 var NOT_OUR_FAULT = /* @__PURE__ */ new Set(["missing", "wrong_type", "unreadable"]);
 var PLAIN_CODES = /* @__PURE__ */ new Set(["EBUSY", "EPERM", "EACCES", "ENOSPC", "EROFS", "ENAMETOOLONG"]);
 var MAC_PRIVACY = ". On a Mac this is often privacy protection: the user can allow Desktop Steward in System Settings > Privacy & Security > Files and Folders (or Full Disk Access)";
@@ -428,6 +440,7 @@ function errorKind(e) {
   if (code === "ENOENT" || / does not exist\b(?! yet)/.test(m)) return "missing";
   if (code === "ENOTDIR" || code === "EISDIR" || / is (not )?a (folder|file)\b/.test(m)) return "wrong_type";
   if (code === "ENAMETOOLONG") return "invalid";
+  if (pdfTrouble(e)) return "unreadable";
   if (code === "EACCES" || code === "EPERM" || code === "EBUSY" || code === "ENOSPC" || code === "EROFS" || /iCloud|password|encrypted|damaged|corrupt|could not be read/i.test(m)) return "unreadable";
   if (e instanceof PolicyError) return "invalid";
   return "internal";
@@ -513,6 +526,15 @@ async function hashFile(p) {
   });
 }
 var NO_READER = "This build of Desktop Steward cannot read PDF or Word text. Open the file with your own file reader, or install the full Desktop Steward from https://desktopsteward.com/download/.";
+function progressSaver(save, total) {
+  let last = Date.now();
+  return async () => {
+    if (total < 2 || Date.now() - last < 2e3) return;
+    last = Date.now();
+    await save().catch(() => {
+    });
+  };
+}
 async function readAsText(p) {
   const ext = path2.extname(p).toLowerCase();
   const buf = await fs3.readFile(p);
@@ -758,21 +780,29 @@ ${page.join("\n")}${more}`;
       }
       const id = journal.newId();
       const items = [];
-      const { moveAnywhere } = await import("./lib/journal-FS3EPSGB.mjs");
+      const { moveAnywhere } = await import("./lib/journal-Z2EWTD37.mjs");
       const failed = [];
-      for (const m of plan) {
-        try {
-          if (m.caseOnly) {
-            const tmp = `${m.from}.ds-rename-${process.pid}`;
-            await fs3.rename(m.from, tmp);
-            await fs3.rename(tmp, m.to);
-          } else await moveAnywhere(m.from, m.to);
-          const item = { path: m.from, to: m.to };
-          await journal.stamp(item, m.to);
-          items.push(item);
-        } catch (e) {
-          failed.push({ path: m.from, why: whyFailed(e), e });
+      const job = startJob("move_files", plan.length, "moved", plan.flatMap((m) => [m.from, m.to]));
+      const keep = progressSaver(() => journal.record({ id, action: "move", summary: `Moving: ${items.length} of ${plan.length} item(s) moved so far`, items }), plan.length);
+      try {
+        for (const m of plan) {
+          try {
+            if (m.caseOnly) {
+              const tmp = `${m.from}.ds-rename-${process.pid}`;
+              await fs3.rename(m.from, tmp);
+              await fs3.rename(tmp, m.to);
+            } else await moveAnywhere(m.from, m.to);
+            const item = { path: m.from, to: m.to };
+            await journal.stamp(item, m.to);
+            items.push(item);
+            job.done = items.length;
+            await keep();
+          } catch (e) {
+            failed.push({ path: m.from, why: whyFailed(e), e });
+          }
         }
+      } finally {
+        endJob("move_files", job);
       }
       const list = (f, n) => f.slice(0, n).map((x) => `${pretty(x.path)} (${x.why})`).join("; ") + (f.length > n ? `; and ${f.length - n} more` : "");
       if (!items.length) throw withCode(new PolicyError(`Nothing was moved: ${list(failed, 5)}.`), failed[0]?.e);
@@ -813,12 +843,20 @@ Not moved (${failed.length}): ${list(failed, 10)}.`;
       const id = journal.newId();
       const items = [];
       const failed = [];
-      for (const r of reals) {
-        try {
-          items.push({ path: r, trash: await journal.toTrash(id, r) });
-        } catch (e) {
-          failed.push({ path: r, why: whyFailed(e), e });
+      const job = startJob("delete_files", reals.length, "deleted", reals);
+      const keep = progressSaver(() => journal.record({ id, action: "delete", summary: `Deleting: ${items.length} of ${reals.length} item(s) deleted so far`, items }), reals.length);
+      try {
+        for (const r of reals) {
+          try {
+            items.push({ path: r, trash: await journal.toTrash(id, r) });
+            job.done = items.length;
+            await keep();
+          } catch (e) {
+            failed.push({ path: r, why: whyFailed(e), e });
+          }
         }
+      } finally {
+        endJob("delete_files", job);
       }
       if (!items.length) throw withCode(new PolicyError(`Nothing was deleted: ${failed.slice(0, 5).map((f) => `${pretty(f.path)} (${f.why})`).join("; ")}${failed.length > 5 ? `; and ${failed.length - 5} more` : ""}.`), failed[0]?.e);
       await journal.record({ id, action: "delete", summary: `Deleted ${items.length} item(s)${failed.length ? ` (${failed.length} could not be deleted)` : ""}`, items });
@@ -1186,8 +1224,10 @@ async function tagInvalid(server, name, args, r) {
 }
 function lateAnswer(tool) {
   const asking2 = isAsking();
-  const text2 = asking2 ? `A confirmation window is open on the computer and nobody has answered it yet. If the user allows it there, ${tool} will finish on its own; the history tool then shows the result. Tell the user to look at the computer screen, or ask them whether to try again later.` : `${tool} is still working on the computer after almost a minute, so this answer comes before it finishes. This usually means Mail, Calendar or Outlook is slow or busy, or the computer is showing a permission window. Suggest a smaller request (for example fewer days), or trying again in a minute; changes it makes still appear in the history tool.`;
-  return { content: [{ type: "text", text: text2 }], _meta: { "desktopsteward/late": asking2 ? "asking" : "working" } };
+  const job = jobOf(tool);
+  const why = asking2 ? "asking" : job && copyingNow() ? "copy" : job?.cloud ? "cloud" : "working";
+  const text2 = asking2 ? `A confirmation window is open on the computer and nobody has answered it yet. If the user allows it there, ${tool} will finish on its own; the history tool then shows the result. Tell the user to look at the computer screen, or ask them whether to try again later.` : job ? `${tool} is still working on the computer: ${job.done} of ${job.total} item${job.total === 1 ? "" : "s"} ${job.verb} so far${why === "copy" ? " (large items are being copied to another disk, which takes a while)" : why === "cloud" ? " (the items are in a cloud folder such as iCloud Drive, OneDrive or Dropbox, which can be slow)" : ""}. It keeps going on its own: do not run the same request again. In a minute or two the history tool shows what was done, and undo works for it.` : `${tool} is still working on the computer after almost a minute, so this answer comes before it finishes. This usually means Mail, Calendar or Outlook is slow or busy, or the computer is showing a permission window. Suggest a smaller request (for example fewer days), or trying again in a minute; changes it makes still appear in the history tool.`;
+  return { content: [{ type: "text", text: text2 }], _meta: { "desktopsteward/late": why } };
 }
 
 // src/index.ts

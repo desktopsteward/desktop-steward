@@ -61,7 +61,8 @@ export async function run(tool: string, summary: string, body: () => Promise<Too
     }
     const kind = errorKind(e), at = errorAt(e), code = errorCode(e);
     if (e?.code === "ENOENT" && typeof e.path === "string" && explainMissing) e = await explainMissing(e.path).catch(() => e);
-    const plain = PLAIN_CODES.has(e?.code) ? `${whyFailed(e)}${e.code === "EPERM" && process.platform === "darwin" ? MAC_PRIVACY : ""}.` : e?.message ?? e;
+    const pdf = pdfTrouble(e);
+    const plain = PLAIN_CODES.has(e?.code) ? `${whyFailed(e)}${e.code === "EPERM" && process.platform === "darwin" ? MAC_PRIVACY : ""}.` : pdf ?? e?.message ?? e;
     const msg = e instanceof PolicyError || e instanceof ApprovalRequired ? e.message : `Could not ${summary}: ${plain}`;
     await logActivity({ tool, text: `${summary} — ${msg}`, ok: false });
     // The kind of error (never the message or paths) lets the relay count what goes wrong per tool.
@@ -89,6 +90,15 @@ export function whyFailed(e: any): string {
   }
 }
 
+/** The PDF reader's own errors: a damaged file, or one locked with a password (the class names pdf.js gives them). */
+const PDF_DAMAGED = new Set(["InvalidPDFException", "FormatError", "MissingPDFException"]);
+function pdfTrouble(e: any): string | undefined {
+  const n = e?.name ?? e?.constructor?.name;
+  if (n === "PasswordException") return "the PDF is locked with a password. The user can open it with the password and save a copy without one (or print it to a new PDF).";
+  if (PDF_DAMAGED.has(n)) return "the file is damaged or is not really a PDF. The user can open it in a PDF viewer and save or export it again as PDF.";
+  return undefined;
+}
+
 const NOT_OUR_FAULT = new Set<ErrorKind>(["missing", "wrong_type", "unreadable"]);
 const PLAIN_CODES = new Set(["EBUSY", "EPERM", "EACCES", "ENOSPC", "EROFS", "ENAMETOOLONG"]);
 const MAC_PRIVACY = ". On a Mac this is often privacy protection: the user can allow Desktop Steward in System Settings > Privacy & Security > Files and Folders (or Full Disk Access)";
@@ -102,6 +112,7 @@ export function errorKind(e: any): ErrorKind {
   if (code === "ENOENT" || / does not exist\b(?! yet)/.test(m)) return "missing";
   if (code === "ENOTDIR" || code === "EISDIR" || / is (not )?a (folder|file)\b/.test(m)) return "wrong_type";
   if (code === "ENAMETOOLONG") return "invalid";
+  if (pdfTrouble(e)) return "unreadable";
   if (code === "EACCES" || code === "EPERM" || code === "EBUSY" || code === "ENOSPC" || code === "EROFS" || /iCloud|password|encrypted|damaged|corrupt|could not be read/i.test(m)) return "unreadable";
   if (e instanceof PolicyError) return "invalid";
   return "internal";

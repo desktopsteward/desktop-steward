@@ -7,6 +7,32 @@ import {
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
+
+// src/tools/progress.ts
+var jobs = /* @__PURE__ */ new Map();
+var copies = 0;
+function startJob(tool, total, verb, paths = []) {
+  const job = { done: 0, total, verb, cloud: paths.some(inCloud) };
+  jobs.set(tool, job);
+  return job;
+}
+function endJob(tool, job) {
+  if (jobs.get(tool) === job) jobs.delete(tool);
+}
+var jobOf = (tool) => jobs.get(tool);
+async function copying(work) {
+  copies++;
+  try {
+    return await work();
+  } finally {
+    copies--;
+  }
+}
+var copyingNow = () => copies > 0;
+var CLOUD = /[\\/](Library[\\/](CloudStorage|Mobile Documents)|OneDrive( - [^\\/]+)?|Dropbox|Google Drive|iCloudDrive)([\\/]|$)/i;
+var inCloud = (p) => CLOUD.test(p);
+
+// src/journal/journal.ts
 var newId = () => `${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`;
 async function exists(p) {
   return fs.access(p).then(() => true, () => false);
@@ -18,7 +44,7 @@ async function moveAnywhere(from, to) {
   } catch (e) {
     if (e?.code !== "EXDEV") throw e;
     const isFile = (await fs.lstat(from)).isFile();
-    await fs.cp(from, to, { recursive: true, force: false, errorOnExist: true });
+    await copying(() => fs.cp(from, to, { recursive: true, force: false, errorOnExist: true }));
     try {
       await fs.rm(from, { recursive: true });
     } catch (e2) {
@@ -190,6 +216,10 @@ var Journal = class {
 };
 
 export {
+  startJob,
+  endJob,
+  jobOf,
+  copyingNow,
   moveAnywhere,
   Journal
 };

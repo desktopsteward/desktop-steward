@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { z } from "zod";
 import { requireReadable, requireWritable, pretty, PolicyError, isHiddenName, missing } from "../policy/paths.js";
 import { confirm } from "../policy/approvals.js";
+import { startJob, endJob } from "./progress.js";
 import { t } from "../policy/i18n.js";
 
 /** How long a folder scan may run before it answers with what it has (chat apps give up on a call after about a minute). */
@@ -39,6 +40,16 @@ async function hashFile(p: string): Promise<string> {
 
 /** The Claude directory plugin ships without the PDF and Word readers (bundled files must stay small). */
 const NO_READER = "This build of Desktop Steward cannot read PDF or Word text. Open the file with your own file reader, or install the full Desktop Steward from https://desktopsteward.com/download/.";
+
+/** Writes the history entry of a job with several items at most every 2 s while it runs (nothing for a single item). */
+function progressSaver(save: () => Promise<unknown>, total: number): () => Promise<void> {
+  let last = Date.now();
+  return async () => {
+    if (total < 2 || Date.now() - last < 2000) return;
+    last = Date.now();
+    await save().catch(() => { /* the final entry is written at the end anyway */ });
+  };
+}
 
 async function readAsText(p: string): Promise<string | null> {
   const ext = path.extname(p).toLowerCase();
@@ -290,18 +301,26 @@ export function registerFileTools(ctx: Ctx): void {
         const { moveAnywhere } = await import("../journal/journal.js");
         const failed: Array<{ path: string; why: string; e: any }> = [];
         // One busy, locked or protected item does not stop the rest; each finished move stays undoable.
-        for (const m of plan) {
-          try {
-            if (m.caseOnly) {
-              const tmp = `${m.from}.ds-rename-${process.pid}`;
-              await fs.rename(m.from, tmp);
-              await fs.rename(tmp, m.to);
-            } else await moveAnywhere(m.from, m.to);
-            const item = { path: m.from, to: m.to };
-            await journal.stamp(item, m.to);
-            items.push(item);
-          } catch (e: any) { failed.push({ path: m.from, why: whyFailed(e), e }); }
-        }
+        // A long move (copies to another disk, cloud folders) is written to history as it goes: if the chat gets a
+        // "still working" answer first, history and undo already show what was moved.
+        const job = startJob("move_files", plan.length, "moved", plan.flatMap((m) => [m.from, m.to]));
+        const keep = progressSaver(() => journal.record({ id, action: "move", summary: `Moving: ${items.length} of ${plan.length} item(s) moved so far`, items }), plan.length);
+        try {
+          for (const m of plan) {
+            try {
+              if (m.caseOnly) {
+                const tmp = `${m.from}.ds-rename-${process.pid}`;
+                await fs.rename(m.from, tmp);
+                await fs.rename(tmp, m.to);
+              } else await moveAnywhere(m.from, m.to);
+              const item = { path: m.from, to: m.to };
+              await journal.stamp(item, m.to);
+              items.push(item);
+              job.done = items.length;
+              await keep();
+            } catch (e: any) { failed.push({ path: m.from, why: whyFailed(e), e }); }
+          }
+        } finally { endJob("move_files", job); }
         const list = (f: typeof failed, n: number) => f.slice(0, n).map((x) => `${pretty(x.path)} (${x.why})`).join("; ") + (f.length > n ? `; and ${f.length - n} more` : "");
         if (!items.length) throw withCode(new PolicyError(`Nothing was moved: ${list(failed, 5)}.`), failed[0]?.e);
         await journal.record({ id, action: "move", summary: `Moved ${items.length} item(s)${failed.length ? ` (${failed.length} could not be moved)` : ""}`, items });
@@ -339,11 +358,16 @@ export function registerFileTools(ctx: Ctx): void {
         const id = journal.newId();
         const items: Array<{ path: string; trash: any }> = [];
         const failed: Array<{ path: string; why: string; e: any }> = [];
-        // One busy or locked item does not stop the rest.
-        for (const r of reals) {
-          try { items.push({ path: r, trash: await journal.toTrash(id, r) }); }
-          catch (e: any) { failed.push({ path: r, why: whyFailed(e), e }); }
-        }
+        // One busy or locked item does not stop the rest. Items on another disk are copied into the kept history, so a long
+        // delete is written to history as it goes (see move_files).
+        const job = startJob("delete_files", reals.length, "deleted", reals);
+        const keep = progressSaver(() => journal.record({ id, action: "delete", summary: `Deleting: ${items.length} of ${reals.length} item(s) deleted so far`, items }), reals.length);
+        try {
+          for (const r of reals) {
+            try { items.push({ path: r, trash: await journal.toTrash(id, r) }); job.done = items.length; await keep(); }
+            catch (e: any) { failed.push({ path: r, why: whyFailed(e), e }); }
+          }
+        } finally { endJob("delete_files", job); }
         if (!items.length) throw withCode(new PolicyError(`Nothing was deleted: ${failed.slice(0, 5).map((f) => `${pretty(f.path)} (${f.why})`).join("; ")}${failed.length > 5 ? `; and ${failed.length - 5} more` : ""}.`), failed[0]?.e);
         await journal.record({ id, action: "delete", summary: `Deleted ${items.length} item(s)${failed.length ? ` (${failed.length} could not be deleted)` : ""}`, items });
         const lines = [`Deleted ${items.length} item(s). They are kept for ${cfg.keepHistoryDays} days. Undo id: ${id}`];

@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { HISTORY_DIR, TRASH_DIR } from "../config.js";
+import { copying } from "../tools/progress.js";
 
 export type Action = "write" | "edit" | "move" | "delete" | "mkdir" | "unzip";
 
@@ -42,7 +43,7 @@ export async function moveAnywhere(from: string, to: string): Promise<void> {
   } catch (e: any) {
     if (e?.code !== "EXDEV") throw e;
     const isFile = (await fs.lstat(from)).isFile();
-    await fs.cp(from, to, { recursive: true, force: false, errorOnExist: true });
+    await copying(() => fs.cp(from, to, { recursive: true, force: false, errorOnExist: true }));
     try { await fs.rm(from, { recursive: true }); }
     catch (e2) {
       // A file that could not be removed (open in another program) is still whole: drop the copy so a retry is clean.
