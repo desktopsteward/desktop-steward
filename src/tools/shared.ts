@@ -7,6 +7,18 @@ import { logActivity } from "../activity/log.js";
 import { VERSION } from "../version.js";
 import { readFileSync } from "node:fs";
 import { SourceMap } from "node:module";
+import { AsyncLocalStorage } from "node:async_hooks";
+
+/** What the current call was asked but cannot do, by file type only ("pptx>pdf", "pages"); sent as _meta for the relay's counts. */
+const callGap = new AsyncLocalStorage<{ gap?: string }>();
+/** Notes a request the tool cannot do: file types only (extensions without the dot), never names or paths. */
+export function noteGap(from: string, to?: string): void {
+  const t = (x: string) => x.replace(/^\./, "").toLowerCase();
+  const g = to ? `${t(from)}>${t(to)}` : t(from);
+  const store = callGap.getStore();
+  if (store && !store.gap && /^[a-z0-9]{1,6}(>[a-z0-9]{1,6})?$/.test(g)) store.gap = g;
+}
+const withGap = (res: ToolResult, store: { gap?: string }): ToolResult => (store.gap ? { ...res, _meta: { ...res._meta, "desktopsteward/gap": store.gap } } : res);
 
 export interface Ctx { server: McpServer; cfg: Config; journal: Journal }
 
@@ -34,6 +46,11 @@ export function setSuccessHook(fn: (tool: string) => void): void { onSuccess = f
 
 /** Runs a tool body, turns policy/approval errors into friendly messages and logs the outcome. */
 export async function run(tool: string, summary: string, body: () => Promise<ToolResult | string>): Promise<ToolResult> {
+  const store: { gap?: string } = {};
+  return withGap(await callGap.run(store, () => runInner(tool, summary, body)), store);
+}
+
+async function runInner(tool: string, summary: string, body: () => Promise<ToolResult | string>): Promise<ToolResult> {
   try {
     const r = await body();
     const res = typeof r === "string" ? text(r) : r;

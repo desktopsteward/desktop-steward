@@ -9,7 +9,7 @@ import { t } from "../policy/i18n.js";
 
 /** How long a folder scan may run before it answers with what it has (chat apps give up on a call after about a minute). */
 export const SCAN_BUDGET_MS = Number(process.env.DESKTOP_STEWARD_SCAN_BUDGET_MS) || 35_000; // tests set a short one
-import { run, text, human, Declined, setMissingExplainer, readScan, extraReaders, readFileTool, type Ctx, type ToolResult, whyFailed } from "./shared.js";
+import { run, text, human, Declined, setMissingExplainer, readScan, extraReaders, readFileTool, noteGap, type Ctx, type ToolResult, whyFailed } from "./shared.js";
 
 const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
 const MAX_WRITE_BYTES = 20 * 1024 * 1024;
@@ -73,14 +73,30 @@ function progressSaver(save: () => Promise<unknown>, total: number): () => Promi
   };
 }
 
-async function readAsText(p: string): Promise<string | null> {
+const BIG_TABLES = /^\.(xlsx|xlsm|csv|tsv)$/;
+/** The lines of the last few files read, so reading a big file page by page does not convert it again for every page. */
+const readCache = new Map<string, { lines: string[] | null; chars: number }>();
+function remember(key: string, lines: string[] | null, chars: number): void {
+  if (chars > 80_000_000) return;
+  readCache.delete(key);
+  readCache.set(key, { lines, chars });
+  let total = 0;
+  for (const v of readCache.values()) total += v.chars;
+  while (readCache.size > 4 || (total > 120_000_000 && readCache.size > 1)) {
+    const first = readCache.keys().next().value as string;
+    total -= readCache.get(first)!.chars;
+    readCache.delete(first);
+  }
+}
+
+export async function readAsText(p: string): Promise<string | null> {
   const ext = path.extname(p).toLowerCase();
   const buf = await fs.readFile(p);
   if (ext === ".pdf") {
     const unpdf = await import("unpdf").catch(() => null);
     if (!unpdf) throw new Error(NO_READER);
     const { extractText, getDocumentProxy } = unpdf;
-    const pdf = await getDocumentProxy(new Uint8Array(buf));
+    const pdf = await getDocumentProxy(new Uint8Array(buf), { verbosity: 0 });
     const { text } = await extractText(pdf, { mergePages: true });
     return text as string;
   }
@@ -166,14 +182,24 @@ export function registerFileTools(ctx: Ctx): void {
           const data = (await fs.readFile(real)).toString("base64");
           return { content: [{ type: "image", data, mimeType: IMAGE_TYPES[ext] }] } as ToolResult;
         }
-        if (st.size > 50 * 1024 * 1024) return `${pretty(real)} is ${human(st.size)}, too large to read here.`;
-        const extra = extraReaders.get(ext);
-        let content = extra ? await extra(real) : await readAsText(real);
-        // A scan has no text layer: read its pages with the system's text recognition where available.
-        if (content !== null && !content.trim() && ext === ".pdf") content = (await readScan(real)) ?? content;
-        if (content === null) return `${pretty(real)} is a binary file (${human(st.size)}), nothing to read as text.`;
-        if (!content.trim() && ext === ".pdf") return `${pretty(real)} has no text layer (probably a scan or photos of pages), so there is no text to read. The user can open it to look at it.`;
-        const all = content.split(/\r?\n/);
+        // Spreadsheets and data exports are read row by row, so they may be bigger than documents.
+        const cap = BIG_TABLES.test(ext) ? 300 * 1024 * 1024 : 50 * 1024 * 1024;
+        if (st.size > cap) return `${pretty(real)} is ${human(st.size)}, too large to read here.`;
+        const key = `${real}\0${st.size}\0${st.mtimeMs}`;
+        let all = readCache.get(key)?.lines;
+        if (all === undefined) {
+          const extra = extraReaders.get(ext);
+          let content = extra ? await extra(real) : await readAsText(real);
+          // A scan has no text layer: read its pages with the system's text recognition where available.
+          if (content !== null && !content.trim() && ext === ".pdf") content = (await readScan(real)) ?? content;
+          all = content === null ? null : content.trim() || ext !== ".pdf" ? content.split(/\r?\n/) : [];
+          remember(key, all, content?.length ?? 0);
+        }
+        if (all === null) {
+          noteGap(ext.slice(1) || "none");
+          return `${pretty(real)} is a binary file (${human(st.size)}), nothing to read as text.`;
+        }
+        if (!all.length) return `${pretty(real)} has no text layer (probably a scan or photos of pages), so there is no text to read. The user can open it to look at it.`;
         if (offset >= all.length && all.length) throw new PolicyError(`${pretty(real)} has only ${all.length} lines; offset ${offset} is past the end.`);
         // Page by lines, but also keep each page small enough for remote chats: cap very long lines and the page size.
         const page: string[] = [];

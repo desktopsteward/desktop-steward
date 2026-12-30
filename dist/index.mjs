@@ -355,6 +355,15 @@ var VERSION = "0.3.25";
 // src/tools/shared.ts
 import { readFileSync } from "node:fs";
 import { SourceMap } from "node:module";
+import { AsyncLocalStorage } from "node:async_hooks";
+var callGap = new AsyncLocalStorage();
+function noteGap(from, to) {
+  const t2 = (x) => x.replace(/^\./, "").toLowerCase();
+  const g = to ? `${t2(from)}>${t2(to)}` : t2(from);
+  const store = callGap.getStore();
+  if (store && !store.gap && /^[a-z0-9]{1,6}(>[a-z0-9]{1,6})?$/.test(g)) store.gap = g;
+}
+var withGap = (res, store) => store.gap ? { ...res, _meta: { ...res._meta, "desktopsteward/gap": store.gap } } : res;
 var text = (t2) => ({ content: [{ type: "text", text: t2 }] });
 var explainMissing = null;
 function setMissingExplainer(fn) {
@@ -365,6 +374,10 @@ var readScan = (p) => scanReader ? scanReader(p) : Promise.resolve(null);
 var extraReaders = /* @__PURE__ */ new Map();
 var onSuccess = null;
 async function run(tool, summary, body) {
+  const store = {};
+  return withGap(await callGap.run(store, () => runInner(tool, summary, body)), store);
+}
+async function runInner(tool, summary, body) {
   try {
     const r = await body();
     const res = typeof r === "string" ? text(r) : r;
@@ -561,6 +574,20 @@ function progressSaver(save, total) {
     });
   };
 }
+var BIG_TABLES = /^\.(xlsx|xlsm|csv|tsv)$/;
+var readCache = /* @__PURE__ */ new Map();
+function remember(key, lines, chars) {
+  if (chars > 8e7) return;
+  readCache.delete(key);
+  readCache.set(key, { lines, chars });
+  let total = 0;
+  for (const v of readCache.values()) total += v.chars;
+  while (readCache.size > 4 || total > 12e7 && readCache.size > 1) {
+    const first = readCache.keys().next().value;
+    total -= readCache.get(first).chars;
+    readCache.delete(first);
+  }
+}
 async function readAsText(p) {
   const ext = path2.extname(p).toLowerCase();
   const buf = await fs3.readFile(p);
@@ -568,7 +595,7 @@ async function readAsText(p) {
     const unpdf = await import("unpdf").catch(() => null);
     if (!unpdf) throw new Error(NO_READER);
     const { extractText, getDocumentProxy } = unpdf;
-    const pdf = await getDocumentProxy(new Uint8Array(buf));
+    const pdf = await getDocumentProxy(new Uint8Array(buf), { verbosity: 0 });
     const { text: text2 } = await extractText(pdf, { mergePages: true });
     return text2;
   }
@@ -661,13 +688,22 @@ ${lines.join("\n") || "(empty)"}`;
         const data = (await fs3.readFile(real)).toString("base64");
         return { content: [{ type: "image", data, mimeType: IMAGE_TYPES[ext] }] };
       }
-      if (st.size > 50 * 1024 * 1024) return `${pretty(real)} is ${human(st.size)}, too large to read here.`;
-      const extra = extraReaders.get(ext);
-      let content = extra ? await extra(real) : await readAsText(real);
-      if (content !== null && !content.trim() && ext === ".pdf") content = await readScan(real) ?? content;
-      if (content === null) return `${pretty(real)} is a binary file (${human(st.size)}), nothing to read as text.`;
-      if (!content.trim() && ext === ".pdf") return `${pretty(real)} has no text layer (probably a scan or photos of pages), so there is no text to read. The user can open it to look at it.`;
-      const all = content.split(/\r?\n/);
+      const cap = BIG_TABLES.test(ext) ? 300 * 1024 * 1024 : 50 * 1024 * 1024;
+      if (st.size > cap) return `${pretty(real)} is ${human(st.size)}, too large to read here.`;
+      const key = `${real}\0${st.size}\0${st.mtimeMs}`;
+      let all = readCache.get(key)?.lines;
+      if (all === void 0) {
+        const extra = extraReaders.get(ext);
+        let content = extra ? await extra(real) : await readAsText(real);
+        if (content !== null && !content.trim() && ext === ".pdf") content = await readScan(real) ?? content;
+        all = content === null ? null : content.trim() || ext !== ".pdf" ? content.split(/\r?\n/) : [];
+        remember(key, all, content?.length ?? 0);
+      }
+      if (all === null) {
+        noteGap(ext.slice(1) || "none");
+        return `${pretty(real)} is a binary file (${human(st.size)}), nothing to read as text.`;
+      }
+      if (!all.length) return `${pretty(real)} has no text layer (probably a scan or photos of pages), so there is no text to read. The user can open it to look at it.`;
       if (offset >= all.length && all.length) throw new PolicyError(`${pretty(real)} has only ${all.length} lines; offset ${offset} is past the end.`);
       const page = [];
       let chars = 0;
@@ -1113,6 +1149,97 @@ async function walkSearch(root, content, maxBytes) {
   }
   return { text: out.join("\n"), partial: stack.length ? size >= maxBytes ? "cap" : "timeout" : null };
 }
+var DOCS = /\.(pdf|docx|xlsx|xlsm|pptx)$/i;
+var DOC_MAX_BYTES = 40 * 1024 * 1024;
+var docCache = /* @__PURE__ */ new Map();
+var docCacheChars = 0;
+function keepDoc(key, lines) {
+  const chars = lines.reduce((n, l) => n + l.length + 1, 0);
+  if (chars > 2e7) return;
+  docCache.delete(key);
+  docCache.set(key, { lines, chars });
+  docCacheChars += chars;
+  while (docCacheChars > 15e7 && docCache.size > 1) {
+    const first = docCache.keys().next().value;
+    docCacheChars -= docCache.get(first).chars;
+    docCache.delete(first);
+  }
+}
+async function docLines(file) {
+  const ext = path3.extname(file).toLowerCase();
+  if (ext === ".pdf") {
+    const unpdf = await import("unpdf").catch(() => {
+      throw new NoReader();
+    });
+    const pdf = await unpdf.getDocumentProxy(new Uint8Array(await fs4.readFile(file)), { verbosity: 0 });
+    try {
+      const { text: text2 } = await unpdf.extractText(pdf, { mergePages: false });
+      return text2.flatMap((t3, i) => t3.trim() ? [`--- page ${i + 1} ---`, ...t3.split(/\r?\n/)] : []);
+    } finally {
+      await pdf.destroy?.().catch(() => {
+      });
+    }
+  }
+  const extra = extraReaders.get(ext);
+  if (!extra && ext !== ".docx") throw new NoReader();
+  const t2 = extra ? await extra(file) : await readAsText(file).catch((e) => {
+    throw /cannot read PDF or Word/.test(String(e?.message)) ? new NoReader() : e;
+  });
+  return t2 ? t2.split(/\r?\n/) : [];
+}
+var NoReader = class extends Error {
+};
+function whereIn(lines, i) {
+  for (let j = i, rows = 0; j >= 0; j--) {
+    const l = lines[j];
+    let m;
+    if (m = /^--- page (\d+) ---$/.exec(l)) return `page ${m[1]}`;
+    if (m = /^--- Slide (\d+) ---$/.exec(l)) return `slide ${m[1]}`;
+    if (m = /^### Sheet: (.*) \([\d,+]+ rows/.exec(l)) return `sheet ${m[1]}, row ${rows}`;
+    if (j < i) rows++;
+    else rows = 1;
+  }
+  return "";
+}
+async function searchDocs(root, files, query, deadline) {
+  const q = query.normalize("NFC").toLowerCase();
+  const hits = [];
+  let next = 0, scans = 0, failed = 0, done = 0, unread = 0;
+  const worker = async () => {
+    while (next < files.length && Date.now() < deadline) {
+      const rel = files[next++];
+      const full = path3.join(root, rel);
+      try {
+        const st = await fs4.stat(full);
+        if (st.size > DOC_MAX_BYTES) {
+          failed++;
+          done++;
+          continue;
+        }
+        const key = `${full}\0${st.size}\0${st.mtimeMs}`;
+        let lines = docCache.get(key)?.lines;
+        if (!lines) {
+          lines = await Promise.race([docLines(full), new Promise((_, rej) => setTimeout(() => rej(new Error("slow")), Math.max(1e3, deadline - Date.now())).unref?.())]);
+          keepDoc(key, lines);
+        }
+        if (!lines.length && /\.pdf$/i.test(rel)) scans++;
+        let found = 0;
+        for (let i = 0; i < lines.length && found < 3; i++) {
+          if (!lines[i].normalize("NFC").toLowerCase().includes(q)) continue;
+          const where = whereIn(lines, i);
+          hits.push(`${rel}${where ? ` (${where})` : ""}: ${lines[i].trim().slice(0, 200)}`);
+          found++;
+        }
+      } catch (e) {
+        if (e instanceof NoReader) unread++;
+        else failed++;
+      }
+      done++;
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  return { hits, left: files.length - done, scans, failed, unread };
+}
 async function rg(args, cwd, maxBytes = 2e5, fallback) {
   const rgPath = await rgBinary();
   if (!rgPath && fallback) return fallback();
@@ -1150,7 +1277,7 @@ function registerSearchTools(ctx) {
     {
       annotations: { readOnlyHint: true, openWorldHint: false },
       title: "Search files",
-      description: "Finds files by name (part of the name, case-insensitive) or by text inside them. Searches only the folders opened to the AI. Hidden files and node_modules are skipped.",
+      description: 'Finds files by name (part of the name, case-insensitive) or by text inside them: in: "content" looks inside text files and inside PDF, Word, Excel and PowerPoint documents, and says on which page, sheet and row or slide the text is. Searches only the folders opened to the AI. Hidden files and node_modules are skipped.',
       inputSchema: {
         folder: external_exports.string().describe("Where to search, e.g. ~/Documents"),
         query: external_exports.string().describe("Part of a file name, or text to look for inside files"),
@@ -1174,10 +1301,21 @@ function registerSearchTools(ctx) {
         if (!hits.length) return `No file names ${glob ? "matching" : "containing"} "${query}" in ${pretty(root)}${note(found2.partial)}.`;
         return [`${hits.length} match(es) in ${pretty(root)}${hits.length > max_results ? `, first ${max_results}` : ""}${note(found2.partial)}:`, ...hits.slice(0, max_results).map((h) => `  ${rel(h)}`)].join("\n");
       }
+      const started = Date.now();
       const found = await rg(["-n", "-i", "-F", "--no-ignore", "--max-count", "3", "--max-columns", "200", "-g", "!node_modules", ...HIDDEN_GLOBS, "--", query.normalize("NFC"), "."], root, 2e5, () => walkSearch(root, query, 2e5));
-      const lines = found.text.split("\n").filter(Boolean);
-      if (!lines.length) return `No files containing "${query}" in ${pretty(root)}${note(found.partial)}. Text inside PDF and Word files is not searched: find likely files by name and read them with read_file.`;
-      return [`${lines.length} line(s) in ${pretty(root)}${lines.length > max_results ? `, first ${max_results}` : ""}${note(found.partial)}:`, ...lines.slice(0, max_results).map((l) => `  ${rel(l)}`)].join("\n");
+      const lines = found.text.split("\n").filter(Boolean).map(rel);
+      const listed = lines.length >= max_results ? null : await rg(["--files", "--hidden", "--no-ignore", ...HIDDEN_GLOBS, "-g", "!node_modules", "."], root, 2e6, () => walkSearch(root, null, 2e6));
+      const docs = (listed?.text.split("\n") ?? []).filter((l) => l && DOCS.test(l)).map(rel);
+      const d = docs.length ? await searchDocs(root, docs, query, started + 3e4) : { hits: [], left: 0, scans: 0, failed: 0, unread: 0 };
+      const all = [...lines, ...d.hits];
+      const docNote = [
+        d.left ? ` ${d.left} of ${docs.length} documents were not searched in time (search a smaller folder for all of them).` : "",
+        d.scans ? ` ${d.scans} PDF(s) are scans without a text layer and were not searched (read_file reads a scan).` : "",
+        d.failed ? ` ${d.failed} document(s) could not be opened (too big, damaged or locked) and were skipped.` : "",
+        d.unread ? ` ${d.unread} document(s) were not searched: this build of Desktop Steward cannot read their text (the full app from desktopsteward.com can).` : ""
+      ].join("");
+      if (!all.length) return `No files containing "${query}" in ${pretty(root)}${note(found.partial)}.${docs.length ? ` Looked inside text files and ${docs.length - d.left - d.unread} document(s) (PDF, Word, Excel, PowerPoint).` : ""}${docNote}`;
+      return [`${all.length} match(es) in ${pretty(root)}${all.length > max_results ? `, first ${max_results}` : ""}${note(found.partial)}:${docNote}`, ...all.slice(0, max_results).map((l) => `  ${l}`)].join("\n");
     })
   );
 }
